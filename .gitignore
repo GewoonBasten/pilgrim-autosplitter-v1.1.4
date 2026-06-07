@@ -1,0 +1,13 @@
+**/.DS_Store
+**/.venv
+**/__pycache__
+**/.vscode
+**/.unpublished
+**/build
+**/dist
+**/_site
+**/.jekyll-cache
+pilgrim_autosplitter.spec
+**/.pytest_cache
+saves/
+.vendor/
