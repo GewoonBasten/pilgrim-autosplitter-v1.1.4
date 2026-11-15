@@ -289,6 +289,10 @@ def set_program_vals(
     if not settings.contains("PROFILE_SAVE_DIR"):
         set_value("PROFILE_SAVE_DIR", "", settings)
 
+    # Plain-text capture diagnostics log (fps, gaps, near-misses per split)
+    if not settings.contains("CAPTURE_LOG_ENABLED"):
+        set_value("CAPTURE_LOG_ENABLED", True, settings)
+
     # Burst screenshot capture (burst FPS is aligned with Settings ▸ FPS on each startup)
     if not settings.contains("BURST_MODE_ENABLED"):
         set_value("BURST_MODE_ENABLED", False, settings)

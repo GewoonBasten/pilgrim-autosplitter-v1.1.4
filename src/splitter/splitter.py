@@ -20,6 +20,7 @@
 
 """Capture video and compare it to a template image."""
 
+from collections import deque
 from datetime import datetime
 import pathlib
 import platform
@@ -34,7 +35,64 @@ from PyQt5.QtGui import QImage, QPixmap
 
 import settings
 from settings import COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT
+from splitter.capture_log import CaptureLog
 from splitter.split_dir import SplitDir
+
+
+# Upper bound on the capture loop rate. read() normally blocks until the device
+# has a new frame; this only prevents a busy-spin on a backend that doesn't.
+_MAX_CAPTURE_LOOP_HZ = 250
+
+# How often _capture re-reads its settings (seconds)
+_SETTINGS_REFRESH_S = 0.25
+
+# Recent comparison frames kept for replay after a split change (~1 s at 60 fps)
+_RECENT_FRAME_HISTORY = 60
+
+# Longest wait (seconds) after a match for the UI to load the next split image
+_ADVANCE_WAIT_S = 1.0
+
+
+class _CaptureStats:
+    """Per-second capture counters for the diagnostics log."""
+
+    def __init__(self, start: float) -> None:
+        self._window_start = start
+        self._last_frame_time: Optional[float] = None
+        self._gaps: List[float] = []
+        self._frames = 0
+        self._dupes = 0
+        self.drops = 0
+
+    def add(self, now: float, duplicate: bool) -> Optional[dict]:
+        """Count a frame; return a stats line once per second, else None."""
+        if self._last_frame_time is not None:
+            self._gaps.append(now - self._last_frame_time)
+        self._last_frame_time = now
+        self._frames += 1
+        self._dupes += int(duplicate)
+
+        elapsed = now - self._window_start
+        if elapsed < 1.0:
+            return None
+
+        gaps = self._gaps
+        mean_gap = sum(gaps) / len(gaps) if gaps else 0.0
+        line = {
+            "fps": self._frames / elapsed,
+            "dupes": self._dupes,
+            "max_gap_ms": max(gaps) * 1000 if gaps else 0.0,
+            # A "late" frame arrived more than 1.5x the average gap after the
+            # previous one, i.e. the source hitched or a frame went missing
+            "late": sum(1 for gap in gaps if gap > mean_gap * 1.5),
+            "drops": self.drops,
+        }
+        self._window_start = now
+        self._gaps = []
+        self._frames = 0
+        self._dupes = 0
+        self.drops = 0
+        return line
 
 
 class Splitter:
@@ -100,10 +158,13 @@ class Splitter:
         self.comparison_frame = None
         self.frame_pixmap = None
         self._cap = None
-        # This number works on my machine. Your mileage may vary.
-        self._fps_adjust_factor = self._default_fps_adjust_factor = 1.22
-        self._most_recent_fps = settings.get_int("FPS")
-        self._interval = self._get_interval()
+        self._capture_cfg = {}
+        self._log = CaptureLog()
+        # Every captured comparison frame gets an increasing sequence number.
+        # The last few are kept so frames that arrive while the next split
+        # image is loading can be checked against it (see _take_replay_frames)
+        self._frame_seq = 0
+        self._recent_frames = deque(maxlen=_RECENT_FRAME_HISTORY)
 
         # record_thread
         self._record_queue = Queue(10)  # Number doesn't matter, should be small
@@ -134,6 +195,10 @@ class Splitter:
         self.normal_split_action = False
         self.changing_splits = False
         self.waiting_for_split_change = False
+        self._match_seq = 0
+        self._replay_after_seq = None
+        self._replay_from_key = None
+        self._replay_deadline = 0.0
 
         # compare_reset_thread
         self._compare_reset_queue = Queue(10)
@@ -432,95 +497,109 @@ class Splitter:
                 pass
 
     def _capture(self) -> None:
-        """Read frames from a capture source, resize them, and expose them to
-        the other three threads in dedicated queues.
+        """Read every frame from the capture source, resize it, and expose it
+        to the other three threads in dedicated queues.
 
-        self.comparison_frame should always be 320x240. This helps with results
-        consistency when matching split images; it also saves a lot of time and
-        CPU power when making comparisons in _compare, and saves users space
-        because they don't have to store dozens of massive image files. The
-        ui_frame, on the other hand, is designed to be the size the user
-        chooses, so it is resized accordingly and converted into a QPixmap.
+        Every frame the device delivers is compared. ``cv2.VideoCapture.read``
+        blocks until the device has a new frame, so the device's own frame rate
+        paces this loop. (Older versions slept to Settings ▸ FPS between reads;
+        with a one-frame capture buffer that silently dropped every frame that
+        arrived during the sleep, so a split frame shown for one source frame
+        could be missed.) Settings ▸ FPS now only throttles the work nobody
+        needs at full rate: the UI preview pixmap and clip recording.
 
-        The choices of cv2.INTER_LINEAR and cv2.INTER_NEAREST are deliberate.
-        cv2.INTER_NEAREST provides the fastest method, by far, for downscaling
-        images, but the quality is much worse and can throw off comparisons.
-        For that reason, I use it when reading the ui_frame, but stick to
-        cv2.INTER_LINEAR for the comparison_frame.
+        self.comparison_frame is always the comparison size (normally 320x240),
+        made with cv2.INTER_LINEAR, unchanged from the original so existing
+        split images keep matching. The ui_frame uses cv2.INTER_NEAREST, the
+        fastest resize, since it is only for display.
 
-        cv2.INTER_LINEAR is the next fastest setting after cv2.INTER_NEAREST.
-        Its quality is significantly better for only a minor performance cost,
-        which makes it a good choice for image matching.
+        Settings used here are re-read every _SETTINGS_REFRESH_S seconds
+        instead of on every frame.
 
         This method continues indefinitely until self._capture_thread_finished
         is set to True.
         """
-        frames_this_second = 0
-        start_time = frame_counter_start_time = time.perf_counter()
+        self._refresh_capture_settings()
+        last_refresh = time.perf_counter()
+        next_output_time = last_refresh
+        min_loop = 1 / _MAX_CAPTURE_LOOP_HZ
+        stats = _CaptureStats(last_refresh)
+        previous_comparison = None
+        self._log_capture_opened()
 
         while not self._capture_thread_finished:
-
-            # Wait until next frame (this throttles FPS when user sets
-            # lower FPS than card output in settings)
-            start_time = self._wait_for_interval(start_time)
-
-            # Update self._interval to better track target framerate
-            frames_this_second, frame_counter_start_time = self._update_fps_factor(
-                frames_this_second, frame_counter_start_time
-            )
+            loop_start = time.perf_counter()
 
             frame = self._cap.read()[1]
+            now = time.perf_counter()
             if frame is None:  # Video feed is down, kill the thread
+                self._log.write("capture_stopped", reason="device returned no frame")
                 self._capture_thread_finished = True
                 break
 
-            frame = self._apply_source_crop(frame)
+            if now - last_refresh >= _SETTINGS_REFRESH_S:
+                self._refresh_capture_settings()
+                last_refresh = now
+            cfg = self._capture_cfg
 
-            if settings.get_str("ASPECT_RATIO") == "4:3 (320x240)":
-                self.comparison_frame = cv2.resize(
-                    frame,
-                    (settings.get_int("FRAME_WIDTH"), settings.get_int("FRAME_HEIGHT")),
-                    interpolation=cv2.INTER_LINEAR,
-                )
-                # Don't need to generate a separate ui_frame -- the
-                # comparison_frame is already the right size
-                if settings.get_bool("SHOW_MIN_VIEW"):
-                    ui_frame = None
-                else:
-                    ui_frame = self.comparison_frame
+            frame = self._apply_source_crop(frame, cfg["crop"])
+            comparison = cv2.resize(
+                frame, cfg["comparison_size"], interpolation=cv2.INTER_LINEAR
+            )
 
-            else:
-                self.comparison_frame = cv2.resize(
-                    frame,
-                    (COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT),
-                    interpolation=cv2.INTER_LINEAR,
-                )
-                # Generate ui_frame (if not in min view)
-                if settings.get_bool("SHOW_MIN_VIEW"):
+            self._frame_seq += 1
+            seq = self._frame_seq
+            self.comparison_frame = comparison
+            self._recent_frames.append((seq, comparison))
+
+            # Comparison queues get every frame
+            try:
+                self._compare_split_queue.put_nowait((seq, comparison))
+            except Full:
+                # Only count drops while actively looking for a split (the
+                # queue is expected to fill during delays and pauses)
+                if self.match_percent is not None:
+                    stats.drops += 1
+            try:
+                self._compare_reset_queue.put_nowait(comparison)
+            except Full:
+                pass
+
+            # Preview + recording run at Settings ▸ FPS
+            interval = cfg["interval"]
+            if now >= next_output_time - interval * 0.25:
+                next_output_time = max(next_output_time + interval, now - interval)
+
+                if cfg["min_view"]:
                     ui_frame = None
+                elif cfg["ui_is_comparison"]:
+                    ui_frame = comparison
                 else:
                     ui_frame = cv2.resize(
-                        frame,
-                        (
-                            settings.get_int("FRAME_WIDTH"),
-                            settings.get_int("FRAME_HEIGHT"),
-                        ),
-                        interpolation=cv2.INTER_NEAREST,
+                        frame, cfg["frame_size"], interpolation=cv2.INTER_NEAREST
                     )
+                self.frame_pixmap = self._frame_to_pixmap(ui_frame)
 
-            # Convert ui_frame to pixmap
-            self.frame_pixmap = self._frame_to_pixmap(ui_frame)
-
-            # Place comparison frame in recording / comparison queues
-            for queue in [
-                self._record_queue,
-                self._compare_reset_queue,
-                self._compare_split_queue,
-            ]:
                 try:
-                    queue.put_nowait(self.comparison_frame)
+                    self._record_queue.put_nowait(comparison)
                 except Full:
                     pass
+
+            # Diagnostics
+            duplicate = (
+                previous_comparison is not None
+                and previous_comparison.shape == comparison.shape
+                and cv2.norm(previous_comparison, comparison, cv2.NORM_L1) == 0
+            )
+            previous_comparison = comparison
+            line = stats.add(now, duplicate)
+            if line is not None:
+                self._log.write("stats", **line)
+
+            # Guard against a busy-spin on backends whose read() doesn't block
+            elapsed = time.perf_counter() - loop_start
+            if elapsed < min_loop:
+                time.sleep(min_loop - elapsed)
 
         self._cap.release()
 
@@ -533,7 +612,65 @@ class Splitter:
         self.safe_exit_compare_split_thread()
         self.safe_exit_compare_reset_thread()
 
-    def _apply_source_crop(self, frame: numpy.ndarray) -> numpy.ndarray:
+    def _refresh_capture_settings(self) -> None:
+        """Snapshot the settings _capture needs (re-read periodically)."""
+        fps = max(1, settings.get_int("FPS"))
+        small_aspect = settings.get_str("ASPECT_RATIO") == "4:3 (320x240)"
+        frame_size = (settings.get_int("FRAME_WIDTH"), settings.get_int("FRAME_HEIGHT"))
+        self._capture_cfg = {
+            "interval": 1 / fps,
+            "frame_size": frame_size,
+            # In the 320x240 view the comparison frame doubles as the preview
+            "comparison_size": (
+                frame_size
+                if small_aspect
+                else (COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT)
+            ),
+            "ui_is_comparison": small_aspect,
+            "min_view": settings.get_bool("SHOW_MIN_VIEW"),
+            "crop": self._read_crop_insets(),
+        }
+
+    @staticmethod
+    def _read_crop_insets() -> Tuple[int, int, int, int]:
+        """Return (left, right, top, bottom) crop insets from settings."""
+        return (
+            settings.get_int_nonneg("VIDEO_CROP_INSET_LEFT"),
+            settings.get_int_nonneg("VIDEO_CROP_INSET_RIGHT"),
+            settings.get_int_nonneg("VIDEO_CROP_INSET_TOP"),
+            settings.get_int_nonneg("VIDEO_CROP_INSET_BOTTOM"),
+        )
+
+    def _log_capture_opened(self) -> None:
+        """Log what the device actually delivers (size, format, reported fps)."""
+        try:
+            cap = self._cap
+            fourcc_int = int(cap.get(cv2.CAP_PROP_FOURCC) or 0)
+            fourcc = "".join(chr((fourcc_int >> (8 * i)) & 0xFF) for i in range(4))
+            fourcc = fourcc if fourcc.strip("\x00").isprintable() else str(fourcc_int)
+            try:
+                backend = cap.getBackendName()
+            except Exception:
+                backend = "unknown"
+            self._log.write(
+                "capture_opened",
+                os=platform.system(),
+                backend=backend,
+                source_index=settings.get_int("LAST_CAPTURE_SOURCE_INDEX"),
+                size=f"{int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))}x"
+                f"{int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))}",
+                reported_fps=float(cap.get(cv2.CAP_PROP_FPS) or 0),
+                fourcc=fourcc.strip("\x00") or "?",
+                ui_fps=settings.get_int("FPS"),
+            )
+        except Exception:
+            pass
+
+    def _apply_source_crop(
+        self,
+        frame: numpy.ndarray,
+        insets: Optional[Tuple[int, int, int, int]] = None,
+    ) -> numpy.ndarray:
         """Trim pixels from each capture edge before resize/compare.
 
         Stored settings are insets from left, right, top, and bottom. When all
@@ -542,6 +679,7 @@ class Splitter:
 
         Args:
             frame: BGR image from VideoCapture.
+            insets: (left, right, top, bottom); read from settings when None.
 
         Returns:
             Cropped frame, or the original frame when crop is off or unsafe.
@@ -556,10 +694,9 @@ class Splitter:
             if fh < 2 or fw < 2:
                 return frame
 
-            left = settings.get_int_nonneg("VIDEO_CROP_INSET_LEFT")
-            right = settings.get_int_nonneg("VIDEO_CROP_INSET_RIGHT")
-            top = settings.get_int_nonneg("VIDEO_CROP_INSET_TOP")
-            bottom = settings.get_int_nonneg("VIDEO_CROP_INSET_BOTTOM")
+            if insets is None:
+                insets = self._read_crop_insets()
+            left, right, top, bottom = insets
 
             if left + right + top + bottom == 0:
                 return frame
@@ -601,76 +738,6 @@ class Splitter:
         # Use Format_BGR888 because images generated with cv2 are in BGR format
         frame_img = QImage(frame, frame.shape[1], frame.shape[0], QImage.Format_BGR888)
         return QPixmap.fromImage(frame_img)
-
-    def _get_interval(self) -> float:
-        """Return the amount of time loops in this class should sleep before
-        each round.
-
-        Calculated using the current FPS setting multiplied by the adjustment
-        factor, which is dynamically tweaked by _update_fps_factor.
-
-        Returns:
-            float: The time.
-        """
-        return 1 / (settings.get_int("FPS") * self._fps_adjust_factor)
-
-    def _update_fps_factor(
-        self, frames_this_second: int, frame_counter_start_time: float
-    ) -> Tuple[int, float]:
-        """Watch _capture's actual FPS count and adjusts self._interval as
-        needed to reach the target framerate. This is needed since using
-        time.sleep, as this method does, always introduces a little bit of
-        drag, but the amount of drag depends on the machine and on the FPS
-        setting the user chooses.
-
-        Args:
-            frames_this_second (int): The amount of frames processed this
-                second so far.
-            frame_counter_start_time (float): The exact time, measured by
-                time.perf_counter(), the current second started.
-
-        Returns:
-            Tuple[int, float]: The updated frames_this_second and
-                frame_counter_start_time values.
-        """
-        if time.perf_counter() - frame_counter_start_time >= 1:
-
-            # print(frames_this_second)  # For debug
-            fps = settings.get_int("FPS")
-
-            # Reset adjust factor when FPS changes
-            if self._most_recent_fps != fps:
-                self._most_recent_fps = fps
-                self._fps_adjust_factor = self._default_fps_adjust_factor
-
-            # Adjust factor if no setting change, but FPS isn't quite right
-            elif frames_this_second != fps:
-                difference = fps - frames_this_second
-                self._fps_adjust_factor += difference * 0.002
-
-            # Get new interval and restart the counter
-            self._interval = self._get_interval()
-            frames_this_second = 0
-            frame_counter_start_time = time.perf_counter()
-
-        else:
-            frames_this_second += 1
-
-        return frames_this_second, frame_counter_start_time
-
-    def _wait_for_interval(self, start_time: float):
-        """Sleep until self._interval seconds has passed since start_time.
-
-        Args:
-            start_time (float): The starting time.
-
-        Returns:
-            float: The current time after sleeping.
-        """
-        current_time = time.perf_counter()
-        if current_time - start_time < self._interval:
-            time.sleep(self._interval - (current_time - start_time))
-        return time.perf_counter()
 
     #################################
     #                               #
@@ -821,10 +888,36 @@ class Splitter:
             self._highest_percent_value = 0.0
         self._compare_split_queue = Queue(10)  # Get rid of old images
 
-        while not self._compare_split_thread_finished:
+        # Frames that arrived after the previous split while this split image
+        # was loading. Without this they'd be compared to the old image (or
+        # discarded), so a split right after another split could be missed.
+        replay = self._take_replay_frames()
+        last_seq = 0
+        frames_compared = 0
+        matched_in_replay = False
+        for seq, frame in replay:
+            last_seq = seq
+            frames_compared += 1
+            match_found, above_split_threshold = self._compare_with_split_image(
+                frame, above_split_threshold
+            )
+            if match_found:
+                matched_in_replay = True
+                break
+        if replay:
+            self._log.write(
+                "replay",
+                split=self._current_split_name(),
+                frames=len(replay),
+                matched="yes" if matched_in_replay else "no",
+            )
+
+        while not match_found and not self._compare_split_thread_finished:
 
             # Restart if the current split image is changed mid-run
             if self.changing_splits:
+                if frames_compared > 0:
+                    self._log_split_attempt("left_without_match", frames_compared)
                 self.waiting_for_split_change = True
                 while self.changing_splits:
                     time.sleep(0.005)
@@ -832,18 +925,27 @@ class Splitter:
                 return self._look_for_split()
 
             # Get current image
-            frame = self._compare_split_queue.get()
-            if frame is None:
+            item = self._compare_split_queue.get()
+            if item is None:
                 continue
+            seq, frame = item
+            if seq <= last_seq:  # Already checked during replay
+                continue
+            last_seq = seq
+            frames_compared += 1
 
             # Check image against split image
             match_found, above_split_threshold = self._compare_with_split_image(
                 frame, above_split_threshold
             )
-            if match_found:
-                break
 
         if match_found:
+            self._match_seq = last_seq
+            self._log_split_attempt(
+                "match",
+                frames_compared,
+                in_replay="yes" if matched_in_replay else "no",
+            )
             idx = self.splits.current_image_index
             if idx is not None and self.splits.list[idx].pause_duration > 0:
                 self.suspend_display_highest = self.highest_percent
@@ -857,6 +959,88 @@ class Splitter:
         self.highest_percent = None
 
         return match_found
+
+    def _take_replay_frames(self) -> List[Tuple[int, numpy.ndarray]]:
+        """Return frames to check against the split image that just loaded.
+
+        _split records which frame triggered the previous split. If the split
+        image has since moved forward (next image or next loop) and that
+        happened recently, return the frames captured after the trigger, in
+        order. Undo, reset, or a stale request returns nothing, so an image is
+        never re-checked against frames from before it was current.
+
+        Returns:
+            List of (sequence number, comparison frame).
+        """
+        after_seq = self._replay_after_seq
+        from_key = self._replay_from_key
+        deadline = self._replay_deadline
+        self._replay_after_seq = None
+        self._replay_from_key = None
+
+        if after_seq is None or from_key is None:
+            return []
+        if time.perf_counter() > deadline:
+            return []
+        index = self.splits.current_image_index
+        if index is None or (index, self.splits.current_loop) <= from_key:
+            return []
+
+        for _ in range(3):
+            try:
+                history = list(self._recent_frames)
+                break
+            except RuntimeError:  # deque changed size mid-copy; try again
+                continue
+        else:
+            return []
+        return [(seq, frame) for seq, frame in history if seq > after_seq]
+
+    def _wait_for_split_advance(self, key: Tuple[int, int]) -> None:
+        """After a match, wait until the UI loads the next split image.
+
+        Previously the thread went straight back to comparing frames against
+        the image that just matched, so it could match the same image again
+        (double split) while frames meant for the next image were lost. The
+        frames captured meanwhile are replayed by _look_for_split.
+
+        Args:
+            key: (index, loop) of the split that matched.
+        """
+        start_time = time.perf_counter()
+        while (
+            time.perf_counter() - start_time < _ADVANCE_WAIT_S
+            and not self._compare_split_thread_finished
+        ):
+            index = self.splits.current_image_index
+            if (index, self.splits.current_loop) != key or self.changing_splits:
+                return
+            time.sleep(0.001)
+        if not self._compare_split_thread_finished:
+            self._log.write("advance_wait_timeout", split=self._current_split_name())
+
+    def _current_split_name(self) -> str:
+        index = self.splits.current_image_index
+        if index is None or index >= len(self.splits.list):
+            return "?"
+        return self.splits.list[index].stripped_name
+
+    def _log_split_attempt(self, event: str, frames_compared: int, **extra) -> None:
+        """Log the outcome of looking for one split image."""
+        index = self.splits.current_image_index
+        if index is None or index >= len(self.splits.list):
+            return
+        split = self.splits.list[index]
+        self._log.write(
+            event,
+            split=split.stripped_name,
+            index=index,
+            loop=self.splits.current_loop,
+            peak=CaptureLog.pct(self.highest_percent),
+            threshold=CaptureLog.pct(split.threshold),
+            frames=frames_compared,
+            **extra,
+        )
 
     def _compare_with_split_image(
         self, frame: numpy.ndarray, above_split_threshold: bool
@@ -993,6 +1177,19 @@ class Splitter:
             if self._compare_split_thread_finished:
                 return False
 
+        # Frames after this point belong to the next split image (frames
+        # during a delay are ignored, as before). Set before the flags so the
+        # UI can't advance before this is recorded.
+        if split_image.pause_duration > 0:
+            self._replay_after_seq = None
+            self._replay_from_key = None
+        else:
+            self._replay_after_seq = (
+                self._frame_seq if split_image.delay_duration > 0 else self._match_seq
+            )
+            self._replay_from_key = (index, loop)
+            self._replay_deadline = time.perf_counter() + _ADVANCE_WAIT_S + 0.5
+
         # Set split flag
         self.pause_split_action = False
         self.dummy_split_action = False
@@ -1050,6 +1247,7 @@ class Splitter:
             self.suspend_display_highest = None
             self.suspend_display_threshold = None
 
+        self._wait_for_split_advance((index, loop))
         return True
 
     ########################################

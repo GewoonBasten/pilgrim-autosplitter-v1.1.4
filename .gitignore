@@ -16,3 +16,4 @@ livesplit-desktop-integration/bin/
 livesplit-desktop-integration/obj/
 livesplit-desktop-integration/tools/**/bin/
 livesplit-desktop-integration/tools/**/obj/
+logs/

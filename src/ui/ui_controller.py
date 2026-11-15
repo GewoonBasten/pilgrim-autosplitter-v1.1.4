@@ -334,6 +334,17 @@ class UIController:
         self._main_window.help_action.triggered.connect(
             lambda: self._open_url(settings.USER_MANUAL_URL)
         )
+
+        # Capture log (menu)
+        self._main_window.capture_log_action.setChecked(
+            settings.get_bool("CAPTURE_LOG_ENABLED")
+        )
+        self._main_window.capture_log_action.toggled.connect(
+            lambda on: settings.set_value("CAPTURE_LOG_ENABLED", bool(on))
+        )
+        self._main_window.open_capture_log_action.triggered.connect(
+            self._open_capture_log_folder
+        )
         self._main_window.profile_load_action.triggered.connect(
             self._profiles.load_profile_via_dialog
         )
@@ -1718,6 +1729,14 @@ class UIController:
         else:
             non_root_user = os.environ.get("SUDO_USER")
             subprocess.Popen(["xdg-open", path], user=non_root_user)
+
+    def _open_capture_log_folder(self) -> None:
+        folder = paths.default_logs_dir()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+        self._open_file_or_dir(str(folder))
 
     def _open_url(self, url: str) -> None:
         """Open a URL using webbrowser or xdg-open, depending on platform.

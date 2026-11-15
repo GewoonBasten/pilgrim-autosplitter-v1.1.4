@@ -53,3 +53,10 @@ def default_saves_dir() -> Path:
     if is_frozen():
         return Path.home() / "Documents" / "Pilgrim Autosplitter" / "saves"
     return project_root() / "saves"
+
+
+def default_logs_dir() -> Path:
+    """Folder for capture diagnostics logs (same parent as default saves)."""
+    if is_frozen():
+        return Path.home() / "Documents" / "Pilgrim Autosplitter" / "logs"
+    return project_root() / "logs"
