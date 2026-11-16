@@ -138,4 +138,8 @@ def test_missed_split_suggestion_uses_same_rule():
         frame=numpy.zeros((1, 1, 3), numpy.uint8),
         when=datetime.now(),
     )
-    assert miss.suggested_percent() == suggest_threshold(99.0, 95.0) == 96.8
+    # Missed splits stay closer to the best match: 30% of the 4-point window
+    assert miss.suggested_percent() == 97.8
+    assert suggest_threshold(99.0, 95.0) == 96.8  # threshold helper unchanged
+    miss.best_before_peak = None
+    assert miss.suggested_percent() == 98.25

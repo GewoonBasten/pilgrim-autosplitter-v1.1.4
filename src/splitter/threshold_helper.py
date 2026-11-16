@@ -53,6 +53,12 @@ ROOM_BELOW_SPLIT_FRAME = 0.55
 # split frame's score
 NO_EARLIER_FRAME_ROOM = 1.5
 
+# Missed splits (Missplit hotkey) stay closer to the best match: that score is
+# already the frame's worst case (it didn't reach the threshold), so going
+# far below it only adds risk of splitting early
+MISSED_ROOM_BELOW = 0.3
+MISSED_NO_EARLIER_ROOM = 0.75
+
 
 @dataclass
 class FrameScore:
@@ -96,6 +102,8 @@ class MissedSplit:
         return suggest_threshold(
             self.peak * 100,
             None if self.best_before_peak is None else self.best_before_peak * 100,
+            room_below=MISSED_ROOM_BELOW,
+            no_earlier_room=MISSED_NO_EARLIER_ROOM,
         )
 
 
@@ -206,22 +214,27 @@ def analyze(split_image_path, frame_paths: List[Path], target_path) -> Threshold
     )
 
 
-def suggest_threshold(target: float, best_before: Optional[float]) -> Optional[float]:
+def suggest_threshold(
+    target: float,
+    best_before: Optional[float],
+    room_below: float = ROOM_BELOW_SPLIT_FRAME,
+    no_earlier_room: float = NO_EARLIER_FRAME_ROOM,
+) -> Optional[float]:
     """Suggest a threshold near the middle of the safe window, slightly lower.
 
-    ROOM_BELOW_SPLIT_FRAME of the window stays below the split frame's score,
-    since live runs score the split frame a little lower than the burst does.
+    ``room_below`` of the window stays below the split frame's score, since
+    live runs score the split frame a little lower than the burst does.
     Rounded to 0.01.
 
     Returns None if no threshold can catch the split frame without also
     catching an earlier frame.
     """
     if best_before is None:
-        return math.floor(max(0.0, target - NO_EARLIER_FRAME_ROOM) * 100) / 100
+        return math.floor(max(0.0, target - no_earlier_room) * 100) / 100
     if target <= best_before:
         return None
     window = target - best_before
-    suggestion = math.ceil((target - window * ROOM_BELOW_SPLIT_FRAME) * 100) / 100
+    suggestion = math.ceil((target - window * room_below) * 100) / 100
     if suggestion <= best_before or suggestion > target:
         return None
     return suggestion

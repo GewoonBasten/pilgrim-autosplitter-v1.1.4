@@ -111,6 +111,7 @@ class _MissedSplitDialog(QDialog):
         self.setStyleSheet(ctrl._get_style_sheet())
         self._ctrl = ctrl
         self._misses = misses
+        self.setMinimumWidth(420)
 
         layout = QVBoxLayout(self)
 
