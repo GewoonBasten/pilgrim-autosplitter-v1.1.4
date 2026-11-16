@@ -30,13 +30,27 @@ def test_same_or_unknown_size_keeps_insets():
     assert scale_insets(insets, (2048, 1080), None) == insets
 
 
-def test_insets_scale_per_axis():
-    assert scale_insets((316, 322, 0, 0), (2048, 1080), (1920, 1080)) == (
-        296,
-        302,
-        0,
-        0,
+def test_narrower_capture_cuts_the_edges_off():
+    # 1920x1080 is the 2048x1080 picture with 64 px cut off each side
+    assert scale_insets((300, 306, 3, 3), (2048, 1080), (1920, 1080)) == (
+        236,
+        242,
+        3,
+        3,
     )
+    assert scale_insets((236, 242, 3, 3), (1920, 1080), (2048, 1080)) == (
+        300,
+        306,
+        3,
+        3,
+    )
+
+
+def test_crop_smaller_than_cut_off_edge_becomes_zero():
+    assert scale_insets((40, 40, 0, 0), (2048, 1080), (1920, 1080))[:2] == (0, 0)
+
+
+def test_same_aspect_scales_evenly():
     assert scale_insets((100, 100, 40, 40), (1920, 1080), (1280, 720)) == (
         67,
         67,

@@ -856,7 +856,7 @@ class Splitter:
             frame: BGR image from VideoCapture.
             insets: (left, right, top, bottom); read from settings when None.
             ref_size: Capture size the insets were set at. When the frame has
-                another size, the insets are scaled to it, so the same part of
+                another size, the insets are mapped onto it, so the same part of
                 the picture is cut off. None means use them as is.
 
         Returns:

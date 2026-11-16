@@ -22,8 +22,14 @@
 
 Crop insets are stored in pixels together with the capture size they were set
 at (the reference size). When the capture size changes (another app such as
-OBS switches the capture card's format), the insets are scaled to the new
-size, so the same fraction of the picture is cut off.
+OBS switches the capture card's format), the insets are mapped onto the new
+size, so the same part of the game stays cropped.
+
+Capture cards change width by cutting edges off (or adding them), not by
+squeezing the picture: a card that gives 2048x1080 with OBS and 1920x1080
+without it shows the same picture at the same scale, with 64 pixels missing
+on each side at 1920. So the height decides the scale, and a width
+difference is split evenly over the left and right edges.
 """
 
 from typing import Optional, Tuple
@@ -59,6 +65,13 @@ def scale_insets(insets: Insets, ref_size: Optional[Size], size: Optional[Size])
     if ref is None or now is None or ref == now:
         return tuple(insets)  # type: ignore[return-value]
     left, right, top, bottom = insets
-    sx = now[0] / ref[0]
-    sy = now[1] / ref[1]
-    return (_round(left * sx), _round(right * sx), _round(top * sy), _round(bottom * sy))
+    scale = now[1] / ref[1]
+    # Width the reference picture would have at this scale, minus the width
+    # we actually get: that's what the card cut off (or added) at the sides
+    edge = (ref[0] * scale - now[0]) / 2
+    return (
+        _round(left * scale - edge),
+        _round(right * scale - edge),
+        _round(top * scale),
+        _round(bottom * scale),
+    )

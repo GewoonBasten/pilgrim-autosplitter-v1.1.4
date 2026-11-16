@@ -141,11 +141,16 @@ def test_crop_follows_capture_size():
     same = splitter._apply_source_crop(_frame(2048, 1080), insets, (2048, 1080))
     assert same.shape[:2] == (1080, 2048 - 316 - 322)
 
-    # OBS switched the card to 1920 wide: the same part of the picture
-    # is cut off, so the cropped width keeps the same share of the frame
+    # Without OBS the card gives 1920 wide: the same picture with 64 px
+    # cut off each side. The crop keeps exactly the same game pixels
     out = splitter._apply_source_crop(_frame(1920, 1080), insets, (2048, 1080))
-    assert out.shape[:2] == (1080, 1920 - 296 - 302)
-    assert abs(out.shape[1] / 1920 - same.shape[1] / 2048) < 0.001
+    assert out.shape[:2] == same.shape[:2]
+    wide = _frame(2048, 1080)
+    narrow = wide[:, 64:-64]
+    assert (
+        splitter._apply_source_crop(narrow, insets, (2048, 1080))
+        == splitter._apply_source_crop(wide, insets, (2048, 1080))
+    ).all()
 
 
 def test_crop_without_reference_size_uses_pixels_as_is():

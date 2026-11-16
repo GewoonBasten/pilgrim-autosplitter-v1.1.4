@@ -132,24 +132,25 @@ def test_spinboxes_follow_capture_size(crop_ctrl):
     _show_size(crop, (2048, 1080))
     assert crop.tuple_from_widgets() == (316, 322, 0, 0)
 
-    # OBS switches the card to 1920 wide: numbers follow, stored crop doesn't
+    # Card goes to 1920 wide (64 px cut off each side): numbers follow,
+    # stored crop doesn't
     _show_size(crop, (1920, 1080))
-    assert crop.tuple_from_widgets() == (296, 302, 0, 0)
+    assert crop.tuple_from_widgets() == (252, 258, 0, 0)
     assert stored["VIDEO_CROP_INSET_LEFT"] == 316
     assert stored["VIDEO_CROP_REF_WIDTH"] == 2048
 
     # An edit at 1920 is saved at 1920
-    mw.video_crop_spin_left.setValue(300)
-    crop.on_spin_changed(300)
-    assert stored["VIDEO_CROP_INSET_LEFT"] == 300
-    assert stored["VIDEO_CROP_INSET_RIGHT"] == 302
+    mw.video_crop_spin_left.setValue(250)
+    crop.on_spin_changed(250)
+    assert stored["VIDEO_CROP_INSET_LEFT"] == 250
+    assert stored["VIDEO_CROP_INSET_RIGHT"] == 258
     assert stored["VIDEO_CROP_REF_WIDTH"] == 1920
 
     # Undo brings back the crop as it was set at 2048
     crop.undo()
     assert stored["VIDEO_CROP_INSET_LEFT"] == 316
     assert stored["VIDEO_CROP_REF_WIDTH"] == 2048
-    assert crop.tuple_from_widgets() == (296, 302, 0, 0)
+    assert crop.tuple_from_widgets() == (252, 258, 0, 0)
 
 
 def test_old_crop_adopts_first_capture_size(crop_ctrl):

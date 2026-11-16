@@ -23,7 +23,7 @@
 Insets are stored in pixels together with the capture size they were set at
 (``VIDEO_CROP_REF_WIDTH``/``HEIGHT``). The spinboxes always show the insets at
 the current capture size, so when OBS switches the card from 1920 to 2048
-wide, the numbers follow and the same part of the picture stays cropped.
+wide, the numbers follow and the same part of the game stays cropped.
 """
 
 from __future__ import annotations
