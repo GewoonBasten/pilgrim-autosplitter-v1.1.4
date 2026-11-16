@@ -18,12 +18,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Threshold helper dialog: suggest a split image's threshold from a burst.
+"""Threshold helper window (Autosplitter Settings ▸ Threshold helper...).
 
-Flow: Autosplitter Settings ▸ Threshold helper... ▸ pick the burst frame the
-current split image should trigger on ▸ see how the split image scores on
-that frame and on every frame before it, plus a suggested threshold
-(see splitter.threshold_helper), and optionally write it into the file name.
+Opens with a short explanation and a button to choose the burst frame the
+current split image should trigger on. Then shows the split frame's score,
+the best earlier frame's score, the current threshold, and an editable new
+threshold pre-filled with the suggestion (see splitter.threshold_helper).
+Set (or Enter) writes it into the file name; the splits don't reload.
 """
 
 from __future__ import annotations
@@ -31,19 +32,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont, QPixmap
+from PyQt5.QtCore import QLocale, Qt
+from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (
-    QAbstractItemView,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QMessageBox,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -53,7 +51,6 @@ from splitter.threshold_helper import (
     apply_threshold,
     burst_frames_in,
     format_percent,
-    name_with_threshold,
 )
 from ui.window_chrome import disable_context_help, message_warning
 
@@ -61,66 +58,26 @@ if TYPE_CHECKING:
     from ui.ui_controller import UIController
 
 _TITLE = "Threshold helper"
-_THUMB_W, _THUMB_H = 200, 150
-_ROWS_BEFORE, _ROWS_AFTER = 12, 3
+_EXPLANATION = (
+    "Choose the frame from a burst where this split should trigger. The "
+    "helper compares the split image with that frame and the frames before "
+    "it. Frames outside the burst aren't checked, so the suggestion stays "
+    "close to the split frame."
+)
 
 
 def run_threshold_helper(ctrl: "UIController") -> None:
-    """Ask for the split frame, analyze it, and show the result."""
-    mw = ctrl._main_window
     splits = ctrl._splitter.splits
     index = splits.current_image_index
     if index is None or index >= len(splits.list):
         message_warning(
-            mw,
+            ctrl._main_window,
             _TITLE,
             "Load your split images first.",
             "The helper works on the split image that's currently shown.",
         )
         return
-    split = splits.list[index]
-
-    frame_path, _ = QFileDialog.getOpenFileName(
-        mw,
-        f'Pick the burst frame where "{split.stripped_name}" should split',
-        ctrl._screenshot.burst_base_dir_str(),
-        "PNG images (*.png)",
-    )
-    if not frame_path:
-        return
-
-    try:
-        frames = burst_frames_in(Path(frame_path).parent)
-        result = analyze(split._path, frames, frame_path)
-    except (ValueError, OSError) as exc:
-        message_warning(mw, _TITLE, "Couldn't check that burst.", str(exc))
-        return
-
-    dialog = _ThresholdHelperDialog(ctrl, split, result)
-    dialog.exec_()
-
-
-def _thumb(path) -> QLabel:
-    label = QLabel()
-    label.setAlignment(Qt.AlignCenter)
-    label.setFixedSize(_THUMB_W, _THUMB_H)
-    pixmap = QPixmap(str(path))
-    if not pixmap.isNull():
-        label.setPixmap(
-            pixmap.scaled(_THUMB_W, _THUMB_H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        )
-    return label
-
-
-def _column(image_path, caption: str) -> QVBoxLayout:
-    column = QVBoxLayout()
-    column.addWidget(_thumb(image_path), alignment=Qt.AlignCenter)
-    text = QLabel(caption)
-    text.setAlignment(Qt.AlignCenter)
-    text.setWordWrap(True)
-    text.setFixedWidth(_THUMB_W)
-    column.addWidget(text, alignment=Qt.AlignCenter)
-    return column
+    _ThresholdHelperDialog(ctrl, splits.list[index]).exec_()
 
 
 def _pct(value: float) -> str:
@@ -128,180 +85,128 @@ def _pct(value: float) -> str:
 
 
 class _ThresholdHelperDialog(QDialog):
-    def __init__(self, ctrl: "UIController", split, result: ThresholdAnalysis) -> None:
+    def __init__(self, ctrl: "UIController", split) -> None:
         super().__init__(ctrl._main_window)
         disable_context_help(self)
         self.setWindowTitle(_TITLE)
         self.setStyleSheet(ctrl._get_style_sheet())
+        self.setMinimumWidth(440)
         self._ctrl = ctrl
         self._split = split
-        self._result = result
+        self._result: Optional[ThresholdAnalysis] = None
 
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
 
-        title = QLabel(f'Threshold for "{split.stripped_name}"')
-        bold = QFont(title.font())
+        name = QLabel(split.stripped_name)
+        bold = QFont(name.font())
         bold.setBold(True)
-        title.setFont(bold)
-        layout.addWidget(title)
+        name.setFont(bold)
+        layout.addWidget(name)
 
-        # Pictures: split image, the frame it should split on, closest earlier
-        pictures = QHBoxLayout()
-        target = result.scores[result.target_index]
-        pictures.addLayout(_column(split._path, "Split image"))
-        pictures.addLayout(
-            _column(target.path, f"Split frame ({target.path.stem})\n{_pct(target.percent)}")
-        )
-        if result.best_before_index is not None:
-            before = result.scores[result.best_before_index]
-            pictures.addLayout(
-                _column(
-                    before.path,
-                    f"Closest earlier frame ({before.path.stem})\n{_pct(before.percent)}",
-                )
-            )
-        layout.addLayout(pictures)
+        explanation = QLabel(_EXPLANATION)
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
 
-        verdict = QLabel(self._verdict_text())
-        verdict.setWordWrap(True)
-        verdict.setTextFormat(Qt.PlainText)
-        verdict.setMinimumWidth(3 * _THUMB_W)
-        layout.addWidget(verdict)
+        choose_row = QHBoxLayout()
+        choose = QPushButton("Choose split frame...")
+        choose.setAutoDefault(False)
+        choose.clicked.connect(self._choose_frame)
+        choose_row.addWidget(choose)
+        self._chosen = QLabel("")
+        choose_row.addWidget(self._chosen, 1)
+        layout.addLayout(choose_row)
 
-        layout.addWidget(self._score_table())
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignLeft)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(6)
+        self._split_score = QLabel("–")
+        self._earlier_score = QLabel("–")
+        form.addRow("Split frame", self._split_score)
+        form.addRow("Best earlier frame", self._earlier_score)
+        form.addRow("Current threshold", QLabel(_pct(float(split.threshold) * 100)))
+        self._threshold = QDoubleSpinBox()
+        self._threshold.setLocale(QLocale(QLocale.English, QLocale.UnitedStates))
+        self._threshold.setRange(0.0, 100.0)
+        self._threshold.setDecimals(2)
+        self._threshold.setSingleStep(0.1)
+        self._threshold.setSuffix(" %")
+        self._threshold.setValue(round(float(split.threshold) * 100, 2))
+        self._threshold.setEnabled(False)
+        form.addRow("New threshold", self._threshold)
+        layout.addLayout(form)
 
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self._apply_button = QPushButton("Set threshold in file name")
-        self._apply_button.setEnabled(result.suggested_percent is not None)
-        self._apply_button.clicked.connect(self._apply)
-        close = QPushButton("Close")
-        close.clicked.connect(self.reject)
-        close.setDefault(True)
-        buttons.addWidget(self._apply_button)
-        buttons.addWidget(close)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self._set = QPushButton("Set")
+        self._set.clicked.connect(self._apply)
+        self._set.setEnabled(False)
+        for button in (cancel, self._set):
+            button.setAutoDefault(False)
+            button.setDefault(False)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self._set)
         layout.addLayout(buttons)
 
-    def _verdict_text(self) -> str:
-        r = self._result
-        current = float(self._split.threshold) * 100
-        lines = []
-        if r.suggested_percent is None:
-            before = r.scores[r.best_before_index]
-            lines.append(
-                f"No threshold works for this frame: {before.path.stem}, before your "
-                f"split frame, matches as well or better ({_pct(before.percent)} vs "
-                f"{_pct(r.target_percent)}). Any threshold that catches your frame "
-                "would split there first."
+    def keyPressEvent(self, event) -> None:
+        """Enter applies once a frame is chosen; Escape cancels."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if self._set.isEnabled():
+                self._threshold.interpretText()
+                self._apply()
+            return
+        super().keyPressEvent(event)
+
+    def _choose_frame(self) -> None:
+        frame_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Choose the burst frame where this split should trigger",
+            self._ctrl._screenshot.burst_base_dir_str(),
+            "PNG images (*.png)",
+        )
+        if not frame_path:
+            return
+        try:
+            result = analyze(
+                self._split._path, burst_frames_in(Path(frame_path).parent), frame_path
             )
-            lines.append(
-                "A mask that only shows what changes on the split frame, or a "
-                "split image taken from this exact frame, would fix this."
-            )
-        elif r.best_before_percent is None:
-            lines.append(
-                f"Suggested threshold: {_pct(r.suggested_percent)}. The burst has no "
-                "frames before your split frame, so this only leaves room below it. "
-                "Take a burst that starts a bit earlier for a safer suggestion."
-            )
+        except (ValueError, OSError) as exc:
+            message_warning(self, _TITLE, "Couldn't check that burst.", str(exc))
+            return
+
+        self._result = result
+        self._chosen.setText(Path(frame_path).stem)
+        self._split_score.setText(_pct(result.target_percent))
+        if result.best_before_index is None:
+            self._earlier_score.setText("none in this burst")
         else:
-            below = r.target_percent - r.suggested_percent
-            above = r.suggested_percent - r.best_before_percent
-            lines.append(
-                f"Suggested threshold: {_pct(r.suggested_percent)}. That's {below:.2f} "
-                f"points below your split frame and {above:.2f} above the closest "
-                "earlier frame: near the middle, leaning slightly lower because the "
-                "split frame can score a little lower in a live run."
+            self._earlier_score.setText(_pct(result.best_before_percent))
+
+        suggestion = result.suggested_percent
+        if suggestion is None:
+            # An earlier frame matches as well: no safe value; start from the
+            # current threshold and let the user decide
+            suggestion = round(float(self._split.threshold) * 100, 2)
+            self._earlier_score.setText(
+                f"{_pct(result.best_before_percent)}  (as high as the split frame)"
             )
-            if r.margin is not None and r.margin < 0.5:
-                lines.append(
-                    f"The safe range is only {r.margin:.2f} points wide, so small "
-                    "differences in a run could still make it split early or miss. "
-                    "A tighter mask would widen it."
-                )
-
-        lines.append(f"Current threshold: {_pct(current)}.")
-        if r.best_before_percent is not None and current <= r.best_before_percent:
-            before = r.scores[r.best_before_index]
-            lines.append(
-                f"With the current threshold it would already split on {before.path.stem}."
-            )
-        elif current > r.target_percent:
-            lines.append("With the current threshold it would not split on this frame.")
-        return "\n\n".join(lines)
-
-    def _score_table(self) -> QTableWidget:
-        r = self._result
-        first = max(0, r.target_index - _ROWS_BEFORE)
-        last = min(len(r.scores), r.target_index + _ROWS_AFTER + 1)
-        rows = r.scores[first:last]
-
-        table = QTableWidget(len(rows), 3)
-        table.setHorizontalHeaderLabels(["Frame", "Match", ""])
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.NoSelection)
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-
-        for row, score in enumerate(rows):
-            index = first + row
-            note = ""
-            if index == r.target_index:
-                note = "split frame"
-            elif index == r.best_before_index:
-                note = "closest earlier"
-            elif index > r.target_index:
-                note = "after (doesn't matter)"
-            items = [
-                QTableWidgetItem(score.path.stem),
-                QTableWidgetItem(_pct(score.percent)),
-                QTableWidgetItem(note),
-            ]
-            if index in (r.target_index, r.best_before_index):
-                for item in items:
-                    font = item.font()
-                    font.setBold(True)
-                    item.setFont(font)
-            for column, item in enumerate(items):
-                table.setItem(row, column, item)
-
-        table.setMinimumHeight(min(10, len(rows)) * 24 + 30)
-        table.scrollToItem(table.item(r.target_index - first, 0))
-        return table
+        self._threshold.setValue(suggestion)
+        self._threshold.setEnabled(True)
+        self._set.setEnabled(True)
+        self._threshold.setFocus()
+        self._threshold.selectAll()
 
     def _apply(self) -> None:
-        r = self._result
-        old_path = Path(self._split._path)
-        new_name = name_with_threshold(old_path.name, r.suggested_percent)
-        new_path = old_path.with_name(new_name)
-        if new_path == old_path:
-            self.accept()
-            return
-        if new_path.exists():
-            message_warning(self, _TITLE, f"A file named {new_name} already exists.")
-            return
-
-        confirm = QMessageBox(self)
-        disable_context_help(confirm)
-        confirm.setIcon(QMessageBox.Question)
-        confirm.setWindowTitle(_TITLE)
-        confirm.setText(
-            f"Set the threshold to {format_percent(r.suggested_percent)}%?"
-        )
-        confirm.setInformativeText(
-            f"Renames {old_path.name}\nto {new_name}\n\n"
-            "It's used right away; your splits don't reload."
-        )
-        confirm.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
-        confirm.setDefaultButton(QMessageBox.Yes)
-        if confirm.exec_() != QMessageBox.Yes:
-            return
-
+        value = round(self._threshold.value(), 2)
         try:
-            apply_threshold(self._split, r.suggested_percent)
+            apply_threshold(self._split, value)
         except OSError as exc:
-            message_warning(self, _TITLE, "Couldn't rename the split image.", str(exc))
+            message_warning(self, _TITLE, "Couldn't change the threshold.", str(exc))
             return
+        self._ctrl._splitter.result_text = (
+            f'"{self._split.stripped_name}" threshold set to {format_percent(value)}%'
+        )
         self.accept()

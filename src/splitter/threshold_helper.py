@@ -24,10 +24,11 @@ You pick the burst frame the split should trigger on. Every burst frame is
 scored against the split image exactly like the splitter does (same resize,
 same mask, same match %). The threshold must be at or below the split frame's
 score (so it triggers) and above every earlier frame's score (so it doesn't
-trigger early). The suggestion sits near the middle of that window, leaning
-slightly lower: the split image is usually taken from one of these exact
-frames, so in the burst the split frame scores a bit higher than it will in a
-live run, where it can differ ever so slightly.
+trigger early). The suggestion sits closer to the split frame than to the
+earlier frames: the burst only covers a few seconds, and other moments of the
+game (outside the burst) can match better than anything in it -- especially
+with small masks -- so a threshold far below the split frame isn't safe. Some
+room stays below the split frame for run-to-run variation.
 """
 
 from dataclasses import dataclass
@@ -46,8 +47,9 @@ from settings import COMPARISON_FRAME_HEIGHT, COMPARISON_FRAME_WIDTH
 _THRESHOLD_FLAG = re.compile(r"_\((.+?)\)")
 
 # Share of the safe window kept below the split frame's score (the rest stays
-# above the closest earlier frame). 0.5 would be exactly centered.
-ROOM_BELOW_SPLIT_FRAME = 0.55
+# above the closest earlier frame). Under 0.5 = closer to the split frame,
+# because frames outside the burst can't be checked.
+ROOM_BELOW_SPLIT_FRAME = 0.4
 
 # With no earlier frame in the burst, suggest this many points below the
 # split frame's score
@@ -220,10 +222,10 @@ def suggest_threshold(
     room_below: float = ROOM_BELOW_SPLIT_FRAME,
     no_earlier_room: float = NO_EARLIER_FRAME_ROOM,
 ) -> Optional[float]:
-    """Suggest a threshold near the middle of the safe window, slightly lower.
+    """Suggest a threshold in the safe window, closer to the split frame.
 
-    ``room_below`` of the window stays below the split frame's score, since
-    live runs score the split frame a little lower than the burst does.
+    ``room_below`` of the window stays below the split frame's score (for
+    run-to-run variation); the rest stays above the best earlier frame.
     Rounded to 0.01.
 
     Returns None if no threshold can catch the split frame without also

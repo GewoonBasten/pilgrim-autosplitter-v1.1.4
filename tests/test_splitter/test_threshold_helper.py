@@ -40,7 +40,7 @@ def _burst(tmp_path, values):
     return folder
 
 
-def test_suggests_middle_of_safe_window(tmp_path):
+def test_suggests_closer_to_split_frame(tmp_path):
     # Frames get closer to the split image (value 200) until frame 3 matches
     folder = _burst(tmp_path, [100, 150, 190, 200, 120])
     split = tmp_path / "shine_(90).png"
@@ -53,8 +53,9 @@ def test_suggests_middle_of_safe_window(tmp_path):
     assert result.best_before_index == 2  # value 190 is the closest earlier frame
     assert round(result.best_before_percent, 2) == round((1 - 10 / 255) * 100, 2)
     assert result.best_before_percent < result.suggested_percent <= result.target_percent
-    # More room below the split frame than above the earlier frame
-    assert (result.target_percent - result.suggested_percent) > (
+    # Closer to the split frame than to the earlier frame (frames outside
+    # the burst can't be checked)
+    assert (result.target_percent - result.suggested_percent) < (
         result.suggested_percent - result.best_before_percent
     )
     # Later frames don't affect the suggestion
@@ -86,8 +87,10 @@ def test_mask_limits_comparison_to_visible_pixels(tmp_path):
 def test_no_safe_threshold_when_earlier_frame_matches_better():
     assert suggest_threshold(97.0, 98.0) is None
     assert suggest_threshold(97.0, 97.0) is None
-    # 4-point window: 55% (2.2) stays below the split frame, 45% above 95
-    assert suggest_threshold(99.0, 95.0) == 96.8
+    # 4-point window: 40% (1.6) stays below the split frame, 60% above 95
+    assert suggest_threshold(99.0, 95.0) == 97.4
+    # The reported case: 95.46% split frame, 67.13% best earlier -> ~84.1%
+    assert suggest_threshold(95.46, 67.13) == 84.13
     assert suggest_threshold(99.0, None) == 97.5
 
 
@@ -140,6 +143,6 @@ def test_missed_split_suggestion_uses_same_rule():
     )
     # Missed splits stay closer to the best match: 30% of the 4-point window
     assert miss.suggested_percent() == 97.8
-    assert suggest_threshold(99.0, 95.0) == 96.8  # threshold helper unchanged
+    assert suggest_threshold(99.0, 95.0) == 97.4  # threshold helper's rule
     miss.best_before_peak = None
     assert miss.suggested_percent() == 98.25
