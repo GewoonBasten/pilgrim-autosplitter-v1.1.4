@@ -26,6 +26,7 @@ import pathlib
 import platform
 from queue import Full, Queue
 import threading
+import traceback
 from typing import Callable, List, Optional, Tuple
 import time
 
@@ -579,6 +580,35 @@ class Splitter:
             pass
 
     def _capture(self) -> None:
+        """Run the capture loop, and always clean up after it.
+
+        If the loop ever raises, the other splitter threads are still stopped
+        and the UI sees the video as down, instead of comparing against a
+        capture that silently died.
+        """
+        try:
+            self._capture_frames()
+        except Exception as exc:
+            traceback.print_exc()
+            self._log.write("capture_crashed", error=repr(exc))
+            self.result_text = "Video stopped (error)"
+        finally:
+            self._capture_thread_finished = True
+            try:
+                self._cap.release()
+            except Exception:
+                pass
+
+            # Setting these to None tells ui_controller the capture isn't active
+            self.comparison_frame = None
+            self.preview = None
+
+            # Kill all other splitter threads if capture goes down
+            self.safe_exit_record_thread()
+            self.safe_exit_compare_split_thread()
+            self.safe_exit_compare_reset_thread()
+
+    def _capture_frames(self) -> None:
         """Read every frame from the capture source, resize it, and expose it
         to the other three threads in dedicated queues.
 
@@ -695,17 +725,6 @@ class Splitter:
             elapsed = time.perf_counter() - loop_start
             if elapsed < min_loop:
                 time.sleep(min_loop - elapsed)
-
-        self._cap.release()
-
-        # Setting these to None tells ui_controller the capture isn't active
-        self.comparison_frame = None
-        self.preview = None
-
-        # Kill all other splitter threads if capture goes down
-        self.safe_exit_record_thread()
-        self.safe_exit_compare_split_thread()
-        self.safe_exit_compare_reset_thread()
 
     def _recover_capture(self) -> Optional[numpy.ndarray]:
         """Try to get frames again after read() failed.
