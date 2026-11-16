@@ -45,8 +45,15 @@ style_dict_dark = {
     "hover_button_fill_color": "#5a5a5a",
     "disabled_button_text_color": "#888888",
     "button_fill_color": "#4e4e4e",
-    "switch_off_overlay": "rgba(0, 0, 0, 95)",
-    "switch_hover_overlay": "rgba(255, 255, 255, 15)",
+    # Full | Minimal switch: recessed track like QLineEdit, knob shaded like
+    # buttons as macOS draws them (measured: #6c6c6c to #5a5a5a, #7b7b7b edge)
+    "switch_track_color": "#383838",
+    "switch_track_border_color": "#242424",
+    "switch_knob_top_color": "#6c6c6c",
+    "switch_knob_bottom_color": "#5a5a5a",
+    "switch_knob_edge_color": "#7b7b7b",
+    "switch_off_text_color": "#c4c4c4",
+    "switch_hover_overlay": "rgba(255, 255, 255, 18)",
     "text_and_borders": "white",
 }
 
@@ -175,19 +182,17 @@ style_sheet_dark = Template(
         padding-top: 2px;
         padding-left: 2px;
     }
+    QWidget#viewSwitch {
+        background-color: $switch_track_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 4px;
+    }
     QPushButton#viewSwitchFull, QPushButton#viewSwitchMinimal {
         padding: 0px;
         border: none;
-        background-color: $switch_off_overlay;
-        color: $disabled_button_text_color;
-    }
-    QPushButton#viewSwitchFull {
-        border-top-left-radius: 4px;
-        border-bottom-left-radius: 4px;
-    }
-    QPushButton#viewSwitchMinimal {
-        border-top-right-radius: 4px;
-        border-bottom-right-radius: 4px;
+        border-radius: 3px;
+        background-color: transparent;
+        color: $switch_off_text_color;
     }
     QPushButton#viewSwitchFull:pressed, QPushButton#viewSwitchMinimal:pressed {
         padding: 0px;
@@ -197,7 +202,9 @@ style_sheet_dark = Template(
         color: $text_and_borders;
     }
     QPushButton#viewSwitchFull:checked, QPushButton#viewSwitchMinimal:checked {
-        background-color: transparent;
+        background-color: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+            stop: 0 $switch_knob_top_color, stop: 1 $switch_knob_bottom_color);
+        border-top: 1px solid $switch_knob_edge_color;
         color: $text_and_borders;
     }
     QPushButton:disabled {
@@ -315,8 +322,14 @@ style_dict_light = {
     "hover_button_fill_color": "#aeaeae",
     "disabled_button_text_color": "#888888",
     "button_fill_color": "#aaaaaa",
-    "switch_off_overlay": "rgba(255, 255, 255, 120)",
-    "switch_hover_overlay": "rgba(255, 255, 255, 40)",
+    # Full | Minimal switch (see dark theme)
+    "switch_track_color": "#c6c6c6",
+    "switch_track_border_color": "#9c9c9c",
+    "switch_knob_top_color": "#b6b6b6",
+    "switch_knob_bottom_color": "#a0a0a0",
+    "switch_knob_edge_color": "#c8c8c8",
+    "switch_off_text_color": "#3a3a3a",
+    "switch_hover_overlay": "rgba(0, 0, 0, 18)",
     "text_and_borders": "#202020",
 }
 style_dict_light["font_size"] = font_size
@@ -437,19 +450,17 @@ style_sheet_light = Template(
         padding-top: 2px;
         padding-left: 2px;
     }
+    QWidget#viewSwitch {
+        background-color: $switch_track_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 4px;
+    }
     QPushButton#viewSwitchFull, QPushButton#viewSwitchMinimal {
         padding: 0px;
         border: none;
-        background-color: $switch_off_overlay;
-        color: $disabled_button_text_color;
-    }
-    QPushButton#viewSwitchFull {
-        border-top-left-radius: 4px;
-        border-bottom-left-radius: 4px;
-    }
-    QPushButton#viewSwitchMinimal {
-        border-top-right-radius: 4px;
-        border-bottom-right-radius: 4px;
+        border-radius: 3px;
+        background-color: transparent;
+        color: $switch_off_text_color;
     }
     QPushButton#viewSwitchFull:pressed, QPushButton#viewSwitchMinimal:pressed {
         padding: 0px;
@@ -459,7 +470,9 @@ style_sheet_light = Template(
         color: $text_and_borders;
     }
     QPushButton#viewSwitchFull:checked, QPushButton#viewSwitchMinimal:checked {
-        background-color: transparent;
+        background-color: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+            stop: 0 $switch_knob_top_color, stop: 1 $switch_knob_bottom_color);
+        border-top: 1px solid $switch_knob_edge_color;
         color: $text_and_borders;
     }
     QPushButton:disabled {

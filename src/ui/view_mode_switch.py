@@ -24,18 +24,17 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QWidget
 
 
-class ViewModeSwitch(QPushButton):
-    """Segmented switch: the highlighted half is the current view.
+class ViewModeSwitch(QWidget):
+    """Full | Minimal switch: a recessed track with a raised knob on the
+    active side.
 
     Sits where the Minimal view button used to (the layouts set its geometry
     the same way). Emits ``mode_chosen(True)`` for Minimal, ``False`` for Full.
 
-    The switch itself is a plain QPushButton, so its track is drawn exactly
-    like every other button (on macOS that's a gradient with a light top
-    edge, not the flat stylesheet color). The two halves cover it: the active
-    half is transparent, so it looks like a normal button; the inactive half
-    is dimmed like a disabled button until you hover over it. Styled in
-    ui_style_sheet via the objectNames below.
+    The track looks like the app's text/number fields (recessed); the active
+    half is a knob shaded like the app's buttons; the other half is plain
+    text that brightens on hover. Styled in ui_style_sheet via the
+    objectNames below.
     """
 
     mode_chosen = pyqtSignal(bool)
@@ -43,9 +42,9 @@ class ViewModeSwitch(QPushButton):
     def __init__(self, parent: QWidget = None) -> None:
         super().__init__(parent)
         self.setObjectName("viewSwitch")
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WA_StyledBackground, True)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(0)
 
         self.full_button = QPushButton("Full", self)
@@ -73,13 +72,6 @@ class ViewModeSwitch(QPushButton):
         self.minimal_button.toggled.connect(
             lambda on: self.mode_chosen.emit(True) if on else None
         )
-        # A press on the switch itself (from accessibility/VoiceOver, which
-        # reaches the switch rather than a half) flips to the other view
-        self.clicked.connect(self._flip)
-
-    def _flip(self) -> None:
-        other = self.full_button if self.minimal_button.isChecked() else self.minimal_button
-        other.setChecked(True)  # emits mode_chosen via toggled
 
     def set_minimal(self, minimal: bool) -> None:
         """Show which view is active (doesn't emit mode_chosen)."""
