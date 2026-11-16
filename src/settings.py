@@ -167,8 +167,9 @@ def set_program_vals(
 
     Args:
         settings: Settings store.
-        align_burst_fps_to_main: When True (app launch), set ``BURST_FPS`` from
-            general ``FPS``. When False (e.g. profile load), keep stored burst FPS.
+        align_burst_fps_to_main: Kept for callers; no longer used. Burst FPS
+            used to follow Settings ▸ FPS, but FPS now only paces the preview,
+            so burst keeps its own value (default: every frame).
     """
     home_dir = get_home_dir()
 
@@ -293,17 +294,19 @@ def set_program_vals(
     if not settings.contains("CAPTURE_LOG_ENABLED"):
         set_value("CAPTURE_LOG_ENABLED", True, settings)
 
-    # Burst screenshot capture (burst FPS is aligned with Settings ▸ FPS on each startup)
+    # Burst screenshot capture
     if not settings.contains("BURST_MODE_ENABLED"):
         set_value("BURST_MODE_ENABLED", False, settings)
     if not settings.contains("BURST_DURATION_SEC"):
         set_value("BURST_DURATION_SEC", 2.0, settings)
-    if align_burst_fps_to_main:
-        _main_fps = max(1, min(120, get_int("FPS", settings)))
-        set_value("BURST_FPS", float(_main_fps), settings)
-    elif not settings.contains("BURST_FPS"):
-        _main_fps = max(1, min(120, get_int("FPS", settings)))
-        set_value("BURST_FPS", float(_main_fps), settings)
+    # Burst FPS is a cap on frames saved per second; 120 means every frame
+    # for normal sources. Older versions overwrote it with Settings ▸ FPS on
+    # every launch, so move everyone to "every frame" once.
+    if not settings.contains("BURST_FPS") or not settings.contains(
+        "BURST_FPS_EVERY_FRAME_SET"
+    ):
+        set_value("BURST_FPS", 120.0, settings)
+        set_value("BURST_FPS_EVERY_FRAME_SET", True, settings)
 
     if not settings.contains("BURST_DATED_SESSION_FOLDERS"):
         set_value("BURST_DATED_SESSION_FOLDERS", True, settings)

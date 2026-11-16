@@ -159,6 +159,10 @@ def exec_screenshot_settings_dialog(capture: "ScreenshotCapture") -> bool:
     fps.setLocale(QLocale(QLocale.English, QLocale.UnitedStates))
     fps.setValue(int(round(float(settings.get_float("BURST_FPS")))))
     fps.setFixedWidth(_spin_inner)
+    fps.setToolTip(
+        "Most frames saved per second. At or above your capture's frame rate "
+        "(usually 60), every frame is saved."
+    )
 
     def make_settings_style_checkbox(
         checked: bool,

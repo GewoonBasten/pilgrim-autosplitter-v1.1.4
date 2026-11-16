@@ -179,6 +179,8 @@ class Splitter:
         # Called (from splitter threads) right after a split/reset flag is set,
         # so the UI can act on it immediately instead of on its next tick
         self.on_action: Optional[Callable[[], None]] = None
+        # Queues that receive every captured comparison frame (burst capture)
+        self._frame_taps: List[Queue] = []
         self._log = CaptureLog()
         # Every captured comparison frame gets an increasing sequence number.
         # The last few are kept so frames that arrive while the next split
@@ -410,6 +412,21 @@ class Splitter:
         split = self.splits.list[index]
         return frame, peak, float(split.threshold), split.stripped_name
 
+    def open_frame_tap(self) -> Queue:
+        """Receive every captured frame as (perf_counter time, seq, frame).
+
+        Used by burst capture so it saves each frame the device delivers
+        instead of sampling ``comparison_frame`` on a UI timer (which can grab
+        one frame twice and skip the next). Close with ``close_frame_tap``.
+        Frames are never modified after capture, so no copy is needed.
+        """
+        tap: Queue = Queue()
+        self._frame_taps = self._frame_taps + [tap]
+        return tap
+
+    def close_frame_tap(self, tap: Queue) -> None:
+        self._frame_taps = [t for t in self._frame_taps if t is not tap]
+
     def toggle_suspended(self) -> None:
         """Stop the compare threads, then start them if the splitter was
         suspended and there are splits.
@@ -604,6 +621,8 @@ class Splitter:
             seq = self._frame_seq
             self.comparison_frame = comparison
             self._recent_frames.append((seq, comparison))
+            for tap in self._frame_taps:
+                tap.put((now, seq, comparison))
 
             # Comparison queues get every frame
             try:

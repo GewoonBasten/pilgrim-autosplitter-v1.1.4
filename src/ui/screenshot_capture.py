@@ -62,6 +62,7 @@ from ui.labels import (
     PEAK_BUFFER_SUBDIR,
     SNAP_PEAK_HOTKEY_LABEL,
 )
+from ui.burst_frames import take_burst_frames
 from ui.screenshot_settings_dialog import exec_screenshot_settings_dialog
 from ui.slot_errors import log_slot_error
 
@@ -168,6 +169,12 @@ class ScreenshotCapture:
         self._burst_write_queue: Queue = Queue()
         self._burst_write_results: Queue = Queue()
         self._burst_writer_thread: Optional[Thread] = None
+        # Every captured frame arrives here during a burst (Splitter frame tap)
+        self._burst_tap: Optional[Queue] = None
+        self._burst_start_time = 0.0
+        self._burst_end_time = 0.0
+        self._burst_last_frame_time: Optional[float] = None
+        self._burst_min_gap = 0.0
 
     @property
     def in_progress(self) -> bool:
@@ -321,7 +328,12 @@ class ScreenshotCapture:
             )
 
     def start_burst_capture(self) -> None:
-        """Begin timed burst of PNGs from ``comparison_frame``."""
+        """Begin a burst: save every captured frame for BURST_DURATION_SEC.
+
+        Frames come straight from the capture thread (Splitter frame tap), so
+        no frame is skipped or saved twice. BURST_FPS caps the rate: at or
+        above the capture's frame rate, every frame is saved.
+        """
         frame = self._ctrl._splitter.comparison_frame
         if frame is None:
             msg = self._ctrl._main_window.screenshot_err_no_video
@@ -359,12 +371,17 @@ class ScreenshotCapture:
 
         duration = max(0.05, float(settings.get_float("BURST_DURATION_SEC")))
         fps = max(1.0, min(120.0, float(settings.get_float("BURST_FPS"))))
-        interval_ms = max(1, int(round(1000.0 / fps)))
-        self._burst_shots_remaining = max(1, int(round(duration * fps)))
+        # Keep a frame when at least ~0.75 of the target interval has passed,
+        # so jitter in frame arrival doesn't drop frames at the cap
+        self._burst_min_gap = 0.75 / fps
+        self._burst_last_frame_time = None
         self._burst_saved_count = 0
         self._burst_last_path = None
+        # Enough names for the most frames that can arrive (sources up to
+        # 120 fps, plus a little slack)
+        max_frames = int(math.ceil(duration * min(fps, 120.0))) + 2
         self._burst_output_paths = self.paths_for_count(
-            self._burst_session_dir, self._burst_shots_remaining
+            self._burst_session_dir, max_frames
         )
         self._burst_path_index = 0
         self._burst_pending_writes = 0
@@ -378,6 +395,9 @@ class ScreenshotCapture:
             daemon=True,
         )
         self._burst_writer_thread.start()
+        self._burst_tap = self._ctrl._splitter.open_frame_tap()
+        self._burst_start_time = time.perf_counter()
+        self._burst_end_time = self._burst_start_time + duration
         self._burst_in_progress = True
         self._burst_overlay_deadline = time.monotonic() + duration
         self.sync_aux_controls_enabled()
@@ -388,7 +408,9 @@ class ScreenshotCapture:
             self._burst_capture_timer.timeout.connect(self.burst_capture_tick)
         else:
             self._burst_capture_timer.stop()
-        self._burst_capture_timer.setInterval(interval_ms)
+        # The timer only moves frames from the tap to the writer; it doesn't
+        # decide which frames are captured
+        self._burst_capture_timer.setInterval(15)
         self._burst_capture_timer.start()
 
     def saved_display_dir(self) -> str:
@@ -589,7 +611,7 @@ class ScreenshotCapture:
         )
 
     def burst_capture_tick(self) -> None:
-        """Queue one frame per tick until burst quota is done."""
+        """Queue every frame captured since the last tick, until the burst ends."""
         try:
             self._burst_capture_tick_body()
         except Exception as exc:
@@ -602,15 +624,29 @@ class ScreenshotCapture:
                 self.complete_burst_capture()
             return
 
-        frame = self._ctrl._splitter.comparison_frame
-        if frame is not None and self._burst_path_index < len(self._burst_output_paths):
-            path = self._burst_output_paths[self._burst_path_index]
-            self._burst_path_index += 1
-            self._burst_pending_writes += 1
-            self._burst_write_queue.put((path, frame.copy()))
+        ended = time.perf_counter() >= self._burst_end_time
+        if self._burst_tap is not None:
+            frames, self._burst_last_frame_time, tap_ended = take_burst_frames(
+                self._burst_tap,
+                self._burst_start_time,
+                self._burst_end_time,
+                self._burst_min_gap,
+                self._burst_last_frame_time,
+                len(self._burst_output_paths) - self._burst_path_index,
+            )
+            ended = ended or tap_ended
+            for frame in frames:
+                path = self._burst_output_paths[self._burst_path_index]
+                self._burst_path_index += 1
+                self._burst_pending_writes += 1
+                self._burst_write_queue.put((path, frame))
 
-        self._burst_shots_remaining -= 1
-        if self._burst_shots_remaining <= 0:
+        # Video went down mid-burst: finish with what we have
+        if self._ctrl._splitter.comparison_frame is None:
+            ended = True
+
+        if ended:
+            self._close_burst_tap()
             self._burst_finishing = True
             self._burst_write_queue.put(None)
             if self._burst_capture_timer is not None:
@@ -633,7 +669,13 @@ class ScreenshotCapture:
             else:
                 self._burst_write_fail_count += 1
 
+    def _close_burst_tap(self) -> None:
+        if self._burst_tap is not None:
+            self._ctrl._splitter.close_frame_tap(self._burst_tap)
+            self._burst_tap = None
+
     def complete_burst_capture(self) -> None:
+        self._close_burst_tap()
         if self._burst_capture_timer is not None:
             self._burst_capture_timer.stop()
         if self._burst_writer_thread is not None:
