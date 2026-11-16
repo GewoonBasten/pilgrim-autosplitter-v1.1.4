@@ -18,7 +18,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Missed split window (Missplit hotkey, or Autosplitter Settings ▸ Missed splits).
+"""Missed split window (opened by the Missplit hotkey).
 
 Kept deliberately small: the split's best match vs its threshold, and an
 editable new threshold pre-filled with the suggestion (same rule as the

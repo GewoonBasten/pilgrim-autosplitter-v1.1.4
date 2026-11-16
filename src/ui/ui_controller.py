@@ -403,9 +403,6 @@ class UIController:
         self._main_window.threshold_helper_action.triggered.connect(
             lambda: run_threshold_helper(self)
         )
-        self._main_window.missed_splits_action.triggered.connect(
-            lambda: show_missed_split_dialog(self)
-        )
         self._main_window.profile_load_action.triggered.connect(
             self._profiles.load_profile_via_dialog
         )
