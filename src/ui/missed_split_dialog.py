@@ -150,12 +150,17 @@ class _MissedSplitDialog(QDialog):
         cancel.clicked.connect(self.reject)
         apply = QPushButton("Set")
         apply.clicked.connect(self._apply)
-        apply.setDefault(True)
+        # Only the threshold field is highlighted when the window opens (no
+        # blue default button next to it)
+        for button in (cancel, apply):
+            button.setAutoDefault(False)
+            button.setDefault(False)
         buttons.addWidget(cancel)
         buttons.addWidget(apply)
         layout.addLayout(buttons)
 
         self._show(0)
+        self._threshold.setFocus()
 
     def select(self, index: int) -> None:
         self._picker.setCurrentIndex(index)
