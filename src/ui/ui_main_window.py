@@ -60,6 +60,7 @@ from PyQt5.QtWidgets import (
 
 import settings
 from settings import VERSION_NUMBER
+from ui.view_mode_switch import ViewModeSwitch
 from ui.window_chrome import disable_context_help
 
 
@@ -610,9 +611,9 @@ class UIMainWindow(QMainWindow):
         #                             #
         ###############################
 
-        # Minimal view button
-        self.min_view_button = QPushButton(self._container)
-        self.min_view_button.setFocusPolicy(Qt.NoFocus)
+        # Full | Minimal view switch (in the old Minimal view button's spot;
+        # the layouts still position it as min_view_button)
+        self.min_view_button = ViewModeSwitch(self._container)
         self.min_view_min_txt = "Minimal view"
         self.min_view_full_txt = "Full view"
 

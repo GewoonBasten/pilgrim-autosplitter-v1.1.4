@@ -343,13 +343,8 @@ class UIController:
             self._set_record_dir_path
         )
 
-        # Minimal view / full view button
-        self._main_window.min_view_button.clicked.connect(
-            lambda: settings.set_value(
-                "SHOW_MIN_VIEW", not settings.get_bool("SHOW_MIN_VIEW")
-            )
-        )
-        self._main_window.min_view_button.clicked.connect(self._set_main_window_layout)
+        # Full | Minimal view switch
+        self._main_window.min_view_button.mode_chosen.connect(self._set_min_view)
 
         # Next source button
         self._main_window.next_source_button.clicked.connect(
@@ -2007,6 +2002,14 @@ class UIController:
             "16:9 (432x243)",
         )
 
+    def _set_min_view(self, minimal: bool) -> None:
+        """Full | Minimal switch clicked."""
+        if settings.get_bool("SHOW_MIN_VIEW") == minimal:
+            self._main_window.min_view_button.set_minimal(minimal)
+            return
+        settings.set_value("SHOW_MIN_VIEW", minimal)
+        self._set_main_window_layout()
+
     def _set_button_and_label_text(self, truncate: bool) -> None:
         """Set button and label text according to aspect ratio and min view.
 
@@ -2016,11 +2019,8 @@ class UIController:
                 should pass ``self._layout_uses_truncated_control_text()`` when
                 refreshing after settings changes, not ``SHOW_MIN_VIEW`` alone.
         """
-        # Min view button
-        if settings.get_bool("SHOW_MIN_VIEW"):
-            min_view_txt = self._main_window.min_view_full_txt
-        else:
-            min_view_txt = self._main_window.min_view_min_txt
+        # Full | Minimal switch shows the current view
+        self._main_window.min_view_button.set_minimal(settings.get_bool("SHOW_MIN_VIEW"))
 
         # Other buttons
         if truncate:
@@ -2046,7 +2046,6 @@ class UIController:
             skip_txt = self._main_window.skip_button_long_txt
             reset_txt = self._main_window.reset_button_long_txt
 
-        self._main_window.min_view_button.setText(min_view_txt)
         self._main_window.screenshot_button.setText(screenshot_txt)
         self._main_window.match_percent_label.setText(match_txt)
         self._main_window.highest_percent_label.setText(highest_txt)
