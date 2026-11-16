@@ -1311,27 +1311,22 @@ class UIController:
     def _missplit(self) -> None:
         """Missplit hotkey: the autosplitter missed this split.
 
-        Records how close it got, then splits exactly like an autosplit would
-        (LiveSplit message / split hotkey, pause or dummy handling, next split
-        image), then shows the suggestion window without taking focus.
+        Records how close it got, then SKIPS the split -- a split sent now
+        would be late and put a wrong time in that segment. Skipping uses the
+        normal Skip action: LiveSplit gets a skip (over the connection, or via
+        the Skip hotkey), a dummy group is skipped as a whole, and the
+        autosplitter moves to the next split image. LiveSplit can't skip the
+        final split, so there it only records the miss. Then the suggestion
+        window opens without taking focus.
         """
         splitter = self._splitter
         index = splitter.splits.current_image_index
         if index is None or splitter.match_percent is None:
             return  # Not looking for a split right now (paused, delay, ...)
-        split = splitter.splits.list[index]
         missed = splitter.record_missed_split()
 
-        if split.pause_flag:
-            splitter.save_recording = True
-            splitter.pause_split_action = True
-        elif split.dummy_flag:
-            splitter.continue_recording = True
-            splitter.dummy_split_action = True
-        else:
-            splitter.save_recording = True
-            splitter.normal_split_action = True
-        self._react_to_split_flags()
+        if self._skip_hotkey_enabled:
+            self._manual_skip(via_button=True)
 
         if missed is not None:
             show_missed_split_dialog(self, select=missed, take_focus=False)

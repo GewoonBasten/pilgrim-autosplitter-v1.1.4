@@ -73,7 +73,8 @@ def show_missed_split_dialog(
                 _TITLE,
                 "No missed splits yet.",
                 "When the autosplitter misses a split, press the Missplit hotkey: "
-                "it splits and shows how close it got, with a suggested threshold.",
+                "it skips the split and shows how close it got, with a suggested "
+                "threshold.",
             )
         return
 

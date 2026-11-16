@@ -643,7 +643,7 @@ class UISettingsWindow(QDialog):
             lambda: setattr(self.save_peak_hotkey_box, "key_code", "")
         )
 
-        # Missplit hotkey: split now (autosplit missed) + threshold suggestion
+        # Missplit hotkey: skip the missed split + threshold suggestion
         self.missed_split_hotkey_box = KeyLineEdit(self)
         self.missed_split_hotkey_box.setGeometry(
             QRect(410 + self._LEFT, 312 + self._TOP, 121, 25)
@@ -656,8 +656,9 @@ class UISettingsWindow(QDialog):
         )
         self._missed_split_hotkey_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._missed_split_hotkey_label.setToolTip(
-            "Press when the autosplitter missed a split: it splits now and "
-            "shows how close it got, with a suggested threshold."
+            "Press when the autosplitter missed a split: it skips the split "
+            "(so that segment gets no wrong time) and shows how close it got, "
+            "with a suggested threshold."
         )
 
         self._missed_split_hotkey_clear_button = QPushButton("clear", self)
