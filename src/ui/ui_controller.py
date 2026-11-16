@@ -127,6 +127,7 @@ from ui.video_crop import VideoCropController
 from ui.labels import SNAP_PEAK_HOTKEY_LABEL
 from ui.screenshot_capture import ScreenshotCapture
 from ui.slot_errors import log_slot_error
+from ui.threshold_helper_dialog import run_threshold_helper
 from ui.window_chrome import message_warning
 
 # Slightly larger than global theme for bottom stats + main action buttons only.
@@ -391,6 +392,9 @@ class UIController:
         )
         self._main_window.open_capture_log_action.triggered.connect(
             self._open_capture_log_folder
+        )
+        self._main_window.threshold_helper_action.triggered.connect(
+            lambda: run_threshold_helper(self)
         )
         self._main_window.profile_load_action.triggered.connect(
             self._profiles.load_profile_via_dialog
