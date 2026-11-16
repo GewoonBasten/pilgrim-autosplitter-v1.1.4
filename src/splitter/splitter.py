@@ -31,7 +31,6 @@ import time
 
 import cv2
 import numpy
-from PyQt5.QtGui import QImage, QPixmap
 
 import settings
 from settings import COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT
@@ -49,6 +48,13 @@ cv2.setNumThreads(1)
 # consoles output ~480p, so larger modes only cost CPU (4K: ~3x 1080p).
 _MAX_CAPTURE_WIDTH = 1920
 _MAX_CAPTURE_HEIGHT = 1080
+
+# When the video source stops delivering frames: quick re-reads first (brief
+# glitch), then reopen the source every _RECONNECT_INTERVAL_S for up to
+# _RECONNECT_FOR_S before giving up (video shows as down, as before)
+_GLITCH_RETRIES = 5
+_RECONNECT_FOR_S = 30.0
+_RECONNECT_INTERVAL_S = 1.0
 
 # Upper bound on the capture loop rate. read() normally blocks until the device
 # has a new frame; this only prevents a busy-spin on a backend that doesn't.
@@ -141,7 +147,11 @@ class Splitter:
             planned split occurs.
         dummy_split_action (bool): When True, tells ui_controller to perform a
             dummy split action.
-        frame_pixmap (QPixmap): QPixmap used to show video feed on UI.
+        preview (tuple | None): (sequence number, BGR numpy frame) for the UI's
+            video preview, already at preview_size; None while video is down.
+            The UI turns it into a QPixmap on its own thread.
+        preview_size (tuple | None): (width, height) in device pixels the UI
+            wants for the preview; set by the UI.
         highest_percent (float): The highest match percent so far between
             a frame and a split image.
         highest_reset_percent (float): The highest match percent so far between
@@ -173,7 +183,9 @@ class Splitter:
         self.capture_thread = threading.Thread(target=self._capture)
         self._capture_thread_finished = False
         self.comparison_frame = None
-        self.frame_pixmap = None
+        self.preview = None
+        self.preview_size: Optional[Tuple[int, int]] = None
+        self._preview_seq = 0
         self._cap = None
         self._capture_cfg = {}
         # Called (from splitter threads) right after a split/reset flag is set,
@@ -580,8 +592,10 @@ class Splitter:
 
         self.comparison_frame is always the comparison size (normally 320x240),
         made with cv2.INTER_LINEAR, unchanged from the original so existing
-        split images keep matching. The ui_frame uses cv2.INTER_NEAREST, the
-        fastest resize, since it is only for display.
+        split images keep matching. The preview frame is resized once, here,
+        to the exact size the UI shows it at (preview_size), and handed over
+        as a plain array; the UI makes the QPixmap on its own thread (Qt pixmaps
+        aren't meant to be created on other threads).
 
         Settings used here are re-read every _SETTINGS_REFRESH_S seconds
         instead of on every frame.
@@ -601,11 +615,19 @@ class Splitter:
             loop_start = time.perf_counter()
 
             frame = self._cap.read()[1]
+            if frame is None:
+                # Source hiccup (USB, OBS restart...): try to get it back so
+                # splitting continues; splits and compare threads stay as is
+                frame = self._recover_capture()
+                if frame is None:  # Video feed is really down, kill the thread
+                    if not self._capture_thread_finished:
+                        self._log.write(
+                            "capture_stopped", reason="device returned no frame"
+                        )
+                    self._capture_thread_finished = True
+                    break
+                self._log_capture_opened()
             now = time.perf_counter()
-            if frame is None:  # Video feed is down, kill the thread
-                self._log.write("capture_stopped", reason="device returned no frame")
-                self._capture_thread_finished = True
-                break
 
             if now - last_refresh >= _SETTINGS_REFRESH_S:
                 self._refresh_capture_settings()
@@ -642,15 +664,16 @@ class Splitter:
             if now >= next_output_time - interval * 0.25:
                 next_output_time = max(next_output_time + interval, now - interval)
 
-                if cfg["min_view"]:
-                    ui_frame = None
-                elif cfg["ui_is_comparison"]:
-                    ui_frame = comparison
-                else:
-                    ui_frame = cv2.resize(
-                        frame, cfg["frame_size"], interpolation=cv2.INTER_NEAREST
+                if not cfg["min_view"]:
+                    size = self.preview_size or cfg["frame_size"]
+                    preview_frame = cv2.resize(
+                        frame, size, interpolation=cv2.INTER_LINEAR
                     )
-                self.frame_pixmap = self._frame_to_pixmap(ui_frame)
+                    self._preview_seq += 1
+                    self.preview = (self._preview_seq, preview_frame)
+                elif self.preview is None:
+                    # Video is up (min view shows no preview)
+                    self.preview = (0, comparison)
 
                 try:
                     self._record_queue.put_nowait(comparison)
@@ -677,12 +700,61 @@ class Splitter:
 
         # Setting these to None tells ui_controller the capture isn't active
         self.comparison_frame = None
-        self.frame_pixmap = None
+        self.preview = None
 
         # Kill all other splitter threads if capture goes down
         self.safe_exit_record_thread()
         self.safe_exit_compare_split_thread()
         self.safe_exit_compare_reset_thread()
+
+    def _recover_capture(self) -> Optional[numpy.ndarray]:
+        """Try to get frames again after read() failed.
+
+        Returns:
+            The first frame once video is back, or None if it stays down for
+            _RECONNECT_FOR_S seconds or the thread is being stopped.
+        """
+        for _ in range(_GLITCH_RETRIES):
+            if self._sleep_unless_stopped(0.05):
+                return None
+            frame = self._cap.read()[1]
+            if frame is not None:
+                return frame
+
+        self._log.write("capture_lost", action="reconnecting")
+        self.result_text = "Video lost, reconnecting..."
+        deadline = time.perf_counter() + _RECONNECT_FOR_S
+        attempts = 0
+        while time.perf_counter() < deadline:
+            attempts += 1
+            try:
+                self._cap.release()
+            except Exception:
+                pass
+            try:
+                self._cap = self._open_capture()
+                frame = self._cap.read()[1] if self._cap.isOpened() else None
+            except Exception:
+                frame = None
+            if frame is not None:
+                self._log.write("capture_reconnected", attempts=attempts)
+                self.result_text = "Video reconnected"
+                return frame
+            if self._sleep_unless_stopped(_RECONNECT_INTERVAL_S):
+                return None
+
+        self._log.write("capture_reconnect_failed", attempts=attempts)
+        self.result_text = "Video lost"
+        return None
+
+    def _sleep_unless_stopped(self, seconds: float) -> bool:
+        """Sleep in small steps; return True if the capture thread was stopped."""
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            if self._capture_thread_finished:
+                return True
+            time.sleep(min(0.05, max(0.0, end - time.perf_counter())))
+        return self._capture_thread_finished
 
     def _refresh_capture_settings(self) -> None:
         """Snapshot the settings _capture needs (re-read periodically)."""
@@ -698,7 +770,6 @@ class Splitter:
                 if small_aspect
                 else (COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT)
             ),
-            "ui_is_comparison": small_aspect,
             "min_view": settings.get_bool("SHOW_MIN_VIEW"),
             "crop": self._read_crop_insets(),
         }
@@ -792,24 +863,6 @@ class Splitter:
             return out
         except Exception:
             return frame
-
-    def _frame_to_pixmap(self, frame: Optional[numpy.ndarray]) -> QPixmap:
-        """Generate a QPixmap instance from a 3-channel image stored as a numpy
-        array.
-
-        Args:
-            frame (numpy.ndarray): The source image.
-
-        Returns:
-            QPixmap: The converted image. Returns a plain QPixmap instance is
-                frame is None.
-        """
-        if frame is None:
-            return QPixmap()
-
-        # Use Format_BGR888 because images generated with cv2 are in BGR format
-        frame_img = QImage(frame, frame.shape[1], frame.shape[0], QImage.Format_BGR888)
-        return QPixmap.fromImage(frame_img)
 
     #################################
     #                               #

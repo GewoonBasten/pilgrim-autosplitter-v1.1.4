@@ -178,3 +178,54 @@ def test_on_action_is_called_when_a_split_flag_is_set():
     assert splitter._split() is True
     assert calls == [True]  # flag was already set when notified
     assert time.perf_counter() - start < 0.5  # didn't wait for a timeout
+
+
+class _ReadCap:
+    def __init__(self, results):
+        self.results = list(results)
+        self.released = False
+
+    def read(self):
+        value = self.results.pop(0) if self.results else None
+        return value is not None, value
+
+    def isOpened(self):
+        return True
+
+    def release(self):
+        self.released = True
+
+
+def test_brief_glitch_recovers_without_reopening():
+    splitter = Splitter()
+    frame = numpy.zeros((2, 2, 3), numpy.uint8)
+    splitter._cap = _ReadCap([None, frame])
+    splitter._open_capture = lambda: (_ for _ in ()).throw(AssertionError("reopened"))
+    assert splitter._recover_capture() is frame
+
+
+def test_dropout_reopens_the_source(monkeypatch):
+    import splitter.splitter as splitter_module
+
+    monkeypatch.setattr(splitter_module, "_RECONNECT_INTERVAL_S", 0.01)
+    splitter = Splitter()
+    frame = numpy.zeros((2, 2, 3), numpy.uint8)
+    dead = _ReadCap([])
+    splitter._cap = dead
+    reopened = iter([_ReadCap([]), _ReadCap([frame])])
+    splitter._open_capture = lambda: next(reopened)
+    assert splitter._recover_capture() is frame
+    assert dead.released
+    assert splitter.result_text == "Video reconnected"
+
+
+def test_gives_up_after_the_reconnect_window(monkeypatch):
+    import splitter.splitter as splitter_module
+
+    monkeypatch.setattr(splitter_module, "_RECONNECT_FOR_S", 0.1)
+    monkeypatch.setattr(splitter_module, "_RECONNECT_INTERVAL_S", 0.02)
+    splitter = Splitter()
+    splitter._cap = _ReadCap([])
+    splitter._open_capture = lambda: _ReadCap([])
+    assert splitter._recover_capture() is None
+    assert splitter.result_text == "Video lost"

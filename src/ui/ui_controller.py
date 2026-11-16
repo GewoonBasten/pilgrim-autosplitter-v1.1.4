@@ -49,7 +49,17 @@ from PyQt5.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PyQt5.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+)
 from PyQt5.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -2068,16 +2078,52 @@ class UIController:
         if settings.get_bool("SHOW_MIN_VIEW"):
             return
 
-        frame = self._splitter.frame_pixmap
+        preview = self._splitter.preview
         video = self._main_window.video_display
 
         # Video not connected, but video frame on UI
-        if frame is None:
+        if preview is None:
+            self._last_preview_seq = None
             if video.text() == "":
                 video.setText(self._main_window.video_display_txt)
-        # Video is connected, update it
-        else:
-            video.setPixmap(self._pixmap_for_display_label(frame, video))
+            return
+
+        # Tell the capture thread the exact size to make the preview, so no
+        # rescaling is needed here
+        dpr = float(video.devicePixelRatioF())
+        target = (
+            max(1, int(round(video.width() * dpr))),
+            max(1, int(round(video.height() * dpr))),
+        )
+        frame_w = settings.get_int("FRAME_WIDTH")
+        frame_h = settings.get_int("FRAME_HEIGHT")
+        scale = min(target[0] / max(1, frame_w), target[1] / max(1, frame_h))
+        self._splitter.preview_size = (
+            max(1, int(round(frame_w * scale))),
+            max(1, int(round(frame_h * scale))),
+        )
+
+        # Only build a new pixmap when the capture thread made a new frame
+        seq, frame = preview
+        if seq == 0 or seq == getattr(self, "_last_preview_seq", None):
+            return
+        self._last_preview_seq = seq
+
+        image = QImage(
+            frame.data,
+            frame.shape[1],
+            frame.shape[0],
+            frame.strides[0],
+            QImage.Format_BGR888,
+        )
+        pixmap = QPixmap.fromImage(image)  # copies the pixels
+        if pixmap.width() > target[0] or pixmap.height() > target[1]:
+            # Only while the window is resizing (size not caught up yet)
+            pixmap = pixmap.scaled(
+                target[0], target[1], Qt.KeepAspectRatio, Qt.FastTransformation
+            )
+        pixmap.setDevicePixelRatio(dpr)
+        video.setPixmap(pixmap)
 
     def _update_video_record_overlay(self) -> None:
         """Show recording symbol when RECORD_CLIPS is True and video's on."""

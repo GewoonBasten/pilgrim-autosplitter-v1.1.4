@@ -37,6 +37,8 @@ The log answers "why was a split missed?":
   right frame was seen but scored too low, or never seen at all.
 - ``replay``: frames that arrived while the next split image was loading were
   checked against it afterwards.
+- ``capture_lost`` / ``capture_reconnected`` / ``capture_reconnect_failed``:
+  the video source stopped delivering frames and the app tried to get it back.
 
 Logging never raises; a failure just turns the log off for the session.
 """
