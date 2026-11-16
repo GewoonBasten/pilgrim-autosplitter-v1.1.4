@@ -20,9 +20,9 @@
 
 """Missed split window (Missplit hotkey, or Autosplitter Settings ▸ Missed splits).
 
-When the autosplitter missed a split (Missplit hotkey, or splitting by hand
-while the best match stayed under the threshold), this shows the best
-match it saw for that split image, the frame that scored it, and a threshold
+When the autosplitter missed a split and you pressed the Missplit hotkey,
+this shows the best match it saw for that split image, the frame that scored
+it, and a threshold
 that would have caught it (same rule as the threshold helper: near the middle
 between that frame and the best frame before it, leaning slightly lower).
 Apply it, or cancel if the frame shows the capture didn't catch the right
@@ -193,12 +193,23 @@ class _MissedSplitDialog(QDialog):
         self._split_thumb.setPixmap(_fit(QPixmap(str(miss.split._path))))
         self._frame_thumb.setPixmap(_fit(_frame_pixmap(miss.frame)))
 
-        suggestion = miss.suggested_percent()
-        lines = [
-            f"Its best match was {_pct(miss.peak)}, under your threshold of "
-            f"{_pct(miss.threshold)}, so it never split."
-        ]
-        if suggestion is None:
+        reached = miss.peak >= miss.threshold
+        suggestion = None if reached else miss.suggested_percent()
+        if reached:
+            lines = [
+                f"Its best match was {_pct(miss.peak)}, which reached your threshold "
+                f"of {_pct(miss.threshold)}, so the threshold isn't what stopped it. "
+                "For a {b} split it also waits for the match to drop below the "
+                "threshold again."
+            ]
+        else:
+            lines = [
+                f"Its best match was {_pct(miss.peak)}, under your threshold of "
+                f"{_pct(miss.threshold)}, so it never split."
+            ]
+        if reached:
+            pass
+        elif suggestion is None:
             lines.append("There's no threshold that would safely catch this frame.")
         elif miss.best_before_peak is None:
             lines.append(
@@ -234,6 +245,8 @@ class _MissedSplitDialog(QDialog):
 
     def _apply(self) -> None:
         miss = self._current()
+        if miss.peak >= miss.threshold:
+            return
         suggestion = miss.suggested_percent()
         if suggestion is None:
             return

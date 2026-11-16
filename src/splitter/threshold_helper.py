@@ -79,7 +79,7 @@ class ThresholdAnalysis:
 
 @dataclass
 class MissedSplit:
-    """A split image left by hand (no autosplit), with its best match.
+    """A split marked missed (Missplit hotkey), with its best match.
 
     Percents are 0-1 here, like the splitter's own values.
     """

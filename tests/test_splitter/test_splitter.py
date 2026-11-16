@@ -202,10 +202,11 @@ def test_set_next_capture_index_skips_missing_devices(splitter, monkeypatch):
     assert saved["LAST_CAPTURE_SOURCE_INDEX"] == 2
 
 
-def test_split_by_hand_below_threshold_is_recorded_as_missed(splitter):
+def test_skip_or_split_by_hand_is_not_recorded_as_missed(splitter):
+    """Only the Missplit hotkey records a miss (not skip, next or split)."""
     from ui.split_navigation import _change_split_image
 
-    close = _Split(value=120)  # gray 128 frames score ~96.9% against it
+    close = _Split(value=120)
     close.threshold = 0.99
     splitter.splits = _Splits([close, _Split(value=0)])
 
@@ -214,13 +215,11 @@ def test_split_by_hand_below_threshold_is_recorded_as_missed(splitter):
 
     splitter.restart()
     assert _wait_until(lambda: (splitter.highest_percent or 0) > 0.9)
-    _change_split_image(splitter, next_split)  # the user splits by hand
-    assert _wait_until(lambda: len(splitter.missed_splits) == 1)
-    miss = splitter.missed_splits[-1]
-    assert miss.split is close
-    assert 0.9 < miss.peak < 0.99
-    assert miss.frame is not None
-    assert "Missed" in (splitter.result_text or "")
+    _change_split_image(splitter, next_split)  # skip / next / split by hand
+    assert _wait_until(lambda: splitter.match_percent is not None)
+    time.sleep(0.2)
+    assert len(splitter.missed_splits) == 0
+    assert "Missed" not in (splitter.result_text or "")
 
 
 def test_going_back_is_not_a_missed_split(splitter):
