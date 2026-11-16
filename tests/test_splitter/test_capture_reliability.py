@@ -89,3 +89,92 @@ def test_capture_stats_reports_gaps_and_dupes_once_per_second():
     assert line["late"] == 1
     assert 49 < line["max_gap_ms"] < 51
     assert line["dupes"] > 20
+
+
+class _FakeCap:
+    """VideoCapture stand-in that snaps requests to the modes it supports."""
+
+    def __init__(self, modes, start):
+        self.modes = modes
+        self.size = start
+        self._pending_w = None
+
+    def get(self, prop):
+        import cv2
+
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            return self.size[0]
+        if prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            return self.size[1]
+        return 0
+
+    def set(self, prop, value):
+        import cv2
+
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            self._pending_w = value
+        elif prop == cv2.CAP_PROP_FRAME_HEIGHT and self._pending_w is not None:
+            want = (self._pending_w, value)
+            # Like many drivers: pick the supported mode closest in area
+            self.size = min(
+                self.modes,
+                key=lambda m: abs(m[0] * m[1] - want[0] * want[1]),
+            )
+        return True
+
+
+def test_windows_mode_selection_caps_at_1080p():
+    cap = _FakeCap([(3840, 2160), (1920, 1080), (1280, 720)], start=(640, 480))
+    Splitter._prefer_source_capture_resolution(cap)
+    assert cap.size == (1920, 1080)
+
+
+def test_large_source_is_limited_to_1080p():
+    cap = _FakeCap([(3840, 2160), (1920, 1080)], start=(3840, 2160))
+    Splitter._limit_capture_resolution(cap)
+    assert cap.size == (1920, 1080)
+
+
+def test_small_source_is_left_alone():
+    cap = _FakeCap([(1280, 720), (640, 480)], start=(640, 480))
+    Splitter._limit_capture_resolution(cap)
+    assert cap.size == (640, 480)
+
+
+def test_device_that_cant_go_lower_keeps_its_size():
+    cap = _FakeCap([(3840, 2160)], start=(3840, 2160))
+    Splitter._limit_capture_resolution(cap)
+    assert cap.size == (3840, 2160)
+
+
+def test_stats_line_includes_cpu():
+    stats = _CaptureStats(0.0)
+    line = None
+    t = 0.0
+    while line is None:
+        t += 1 / 60
+        line = stats.add(t, duplicate=False)
+    assert line["cpu"].endswith("%")
+
+
+def test_on_action_is_called_when_a_split_flag_is_set():
+    class _Split:
+        delay_duration = 0.0
+        pause_duration = 0.0
+        pause_flag = dummy_flag = False
+        loops = 1
+
+    splitter = Splitter()
+    splitter.splits = _Splits(index=0)
+    splitter.splits.list = [_Split(), _Split()]
+    calls = []
+
+    def on_action():
+        calls.append(splitter.normal_split_action)
+        splitter.splits.current_image_index = 1  # what the UI does
+
+    splitter.on_action = on_action
+    start = time.perf_counter()
+    assert splitter._split() is True
+    assert calls == [True]  # flag was already set when notified
+    assert time.perf_counter() - start < 0.5  # didn't wait for a timeout

@@ -26,7 +26,7 @@ import pathlib
 import platform
 from queue import Full, Queue
 import threading
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 import time
 
 import cv2
@@ -38,6 +38,17 @@ from settings import COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT
 from splitter.capture_log import CaptureLog
 from splitter.split_dir import SplitDir
 
+
+# OpenCV splits each operation across all CPU cores by default. For the small
+# per-frame jobs here (color convert, crop, resize to 320x240) coordinating
+# those threads costs more CPU than it saves: measured ~2x the CPU time at
+# 1080p, while one thread still finishes a frame in well under 1 ms.
+cv2.setNumThreads(1)
+
+# Capture is limited to this size. Comparison happens at 320x240 and retro
+# consoles output ~480p, so larger modes only cost CPU (4K: ~3x 1080p).
+_MAX_CAPTURE_WIDTH = 1920
+_MAX_CAPTURE_HEIGHT = 1080
 
 # Upper bound on the capture loop rate. read() normally blocks until the device
 # has a new frame; this only prevents a busy-spin on a backend that doesn't.
@@ -58,6 +69,8 @@ class _CaptureStats:
 
     def __init__(self, start: float) -> None:
         self._window_start = start
+        # CPU time of the whole app (all threads, including the UI)
+        self._cpu_start = time.process_time()
         self._last_frame_time: Optional[float] = None
         self._gaps: List[float] = []
         self._frames = 0
@@ -78,7 +91,10 @@ class _CaptureStats:
 
         gaps = self._gaps
         mean_gap = sum(gaps) / len(gaps) if gaps else 0.0
+        cpu_now = time.process_time()
         line = {
+            # Whole app's CPU use; 100% = one CPU core fully busy
+            "cpu": f"{(cpu_now - self._cpu_start) / elapsed * 100:.0f}%",
             "fps": self._frames / elapsed,
             "dupes": self._dupes,
             "max_gap_ms": max(gaps) * 1000 if gaps else 0.0,
@@ -88,6 +104,7 @@ class _CaptureStats:
             "drops": self.drops,
         }
         self._window_start = now
+        self._cpu_start = cpu_now
         self._gaps = []
         self._frames = 0
         self._dupes = 0
@@ -159,6 +176,9 @@ class Splitter:
         self.frame_pixmap = None
         self._cap = None
         self._capture_cfg = {}
+        # Called (from splitter threads) right after a split/reset flag is set,
+        # so the UI can act on it immediately instead of on its next tick
+        self.on_action: Optional[Callable[[], None]] = None
         self._log = CaptureLog()
         # Every captured comparison frame gets an increasing sequence number.
         # The last few are kept so frames that arrive while the next split
@@ -429,12 +449,13 @@ class Splitter:
 
         Set CAP_PROP_BUFFERSIZE to 1 to reduce stuttering.
 
-        On Windows, prefer the device/source resolution (largest mode that
-        sticks) instead of the DirectShow default media type — OBS Virtual
-        Camera often defaults to a small pin even when the canvas is 1080p.
-        Never request the comparison size (320x240); that forces a real
-        low-res device mode. macOS AVFoundation already tends to keep native
-        size. Software downscale to comparison/UI size happens in _capture.
+        On Windows, prefer the largest device mode up to 1920x1080 instead of
+        the DirectShow default media type — OBS Virtual Camera often defaults
+        to a small pin even when the canvas is 1080p. Never request the
+        comparison size (320x240); that forces a real low-res device mode.
+        Other platforms keep the source's native size unless it's above
+        1920x1080 (see _limit_capture_resolution). Software downscale to
+        comparison/UI size happens in _capture.
 
         Returns:
             cv2.VideoCapture: The initialized and configured VideoCapture.
@@ -448,29 +469,39 @@ class Splitter:
             self._prefer_source_capture_resolution(cap)
         else:
             cap = cv2.VideoCapture(settings.get_int("LAST_CAPTURE_SOURCE_INDEX"))
+            self._limit_capture_resolution(cap)
 
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         return cap
 
     @staticmethod
+    def _within_capture_limit(width: int, height: int) -> bool:
+        return 0 < width <= _MAX_CAPTURE_WIDTH and 0 < height <= _MAX_CAPTURE_HEIGHT
+
+    @staticmethod
+    def _capture_size(cap: cv2.VideoCapture) -> Tuple[int, int]:
+        try:
+            return (
+                int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0),
+                int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0),
+            )
+        except Exception:
+            return 0, 0
+
+    @staticmethod
     def _prefer_source_capture_resolution(cap: cv2.VideoCapture) -> None:
-        """Select the largest resolution mode the capture device will honor.
+        """Select the largest mode up to 1920x1080 the device will honor.
 
         Leaving size unset uses the driver's default format list entry, which
         is not always the OBS canvas / source size for Virtual Camera.
         """
-        try:
-            best_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-            best_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        except Exception:
-            return
-
-        best_area = max(0, best_w) * max(0, best_h)
-        # High → low, including oversized values that many drivers clamp to max.
+        best_w, best_h = Splitter._capture_size(cap)
+        best_area = (
+            best_w * best_h if Splitter._within_capture_limit(best_w, best_h) else 0
+        )
         for width, height in (
-            (4096, 2160),
-            (2560, 1440),
             (1920, 1080),
+            (1440, 1080),
             (1280, 720),
             (960, 540),
             (854, 480),
@@ -480,21 +511,43 @@ class Splitter:
             try:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-                got_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-                got_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
             except Exception:
                 continue
-            area = got_w * got_h
-            if area > best_area:
-                best_area = area
+            got_w, got_h = Splitter._capture_size(cap)
+            if Splitter._within_capture_limit(got_w, got_h) and got_w * got_h > best_area:
+                best_area = got_w * got_h
                 best_w, best_h = got_w, got_h
 
-        if best_w > 0 and best_h > 0:
+        if best_area > 0:
             try:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, best_w)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, best_h)
             except Exception:
                 pass
+
+    @staticmethod
+    def _limit_capture_resolution(cap: cv2.VideoCapture) -> None:
+        """If the source is above 1920x1080, ask for 1080p (or 720p) instead.
+
+        Sources at or below the limit are left untouched. If the device won't
+        switch, its original size is restored and capture continues as is.
+        """
+        width, height = Splitter._capture_size(cap)
+        if width == 0 or Splitter._within_capture_limit(width, height):
+            return
+        for target_w, target_h in ((1920, 1080), (1440, 1080), (1280, 720)):
+            try:
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, target_w)
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, target_h)
+            except Exception:
+                continue
+            if Splitter._within_capture_limit(*Splitter._capture_size(cap)):
+                return
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        except Exception:
+            pass
 
     def _capture(self) -> None:
         """Read every frame from the capture source, resize it, and expose it
@@ -960,6 +1013,16 @@ class Splitter:
 
         return match_found
 
+    def _notify_action(self) -> None:
+        """Tell the UI a split/reset flag was just set (never raises)."""
+        callback = self.on_action
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            pass  # The UI tick still picks the flag up
+
     def _take_replay_frames(self) -> List[Tuple[int, numpy.ndarray]]:
         """Return frames to check against the split image that just loaded.
 
@@ -1210,6 +1273,8 @@ class Splitter:
             self.save_recording = True
             self.normal_split_action = True
 
+        self._notify_action()
+
         # Don't pause splitter after very last split, just exit
         if index == len(self.splits.list) - 1 and loop == split_image.loops:
 
@@ -1451,3 +1516,4 @@ class Splitter:
 
         # Handle reset
         self.reset_split_action = True
+        self._notify_action()

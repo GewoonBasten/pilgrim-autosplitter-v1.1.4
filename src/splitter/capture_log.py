@@ -23,11 +23,12 @@
 One file per app session in ``paths.default_logs_dir()``. Each line is a
 timestamp, an event name, and ``key=value`` fields, e.g.::
 
-    17:02:11.482 stats fps=59.9 dupes=30 max_gap_ms=34.1 late=0 drops=0
+    17:02:11.482 stats cpu=14% fps=59.9 dupes=30 max_gap_ms=34.1 late=0 drops=0
     17:02:12.015 left_without_match split="shine get" peak=97.84% threshold=98.00%
 
 The log answers "why was a split missed?":
-- ``stats`` (once per second while video is on): frames received per second,
+- ``stats`` (once per second while video is on): the whole app's CPU use
+  (100% = one core fully busy), frames received per second,
   identical consecutive frames, the longest gap between frames, and frames the
   comparison couldn't keep up with.
 - ``match``: a split image matched (peak %, how many frames were compared).

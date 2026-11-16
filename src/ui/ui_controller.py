@@ -38,7 +38,17 @@ from typing import Any, List, Optional, Tuple, Union
 import webbrowser
 
 import cv2
-from PyQt5.QtCore import QEvent, QObject, QLocale, QRect, QSize, Qt, QTimer
+from PyQt5.QtCore import (
+    QEvent,
+    QObject,
+    QLocale,
+    QRect,
+    QSize,
+    Qt,
+    QTimer,
+    pyqtSignal,
+    pyqtSlot,
+)
 from PyQt5.QtGui import QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractButton,
@@ -121,6 +131,43 @@ from ui.window_chrome import message_warning
 
 # Slightly larger than global theme for bottom stats + main action buttons only.
 _BOTTOM_PANEL_FONT_PX = 17
+
+
+class _InstantEvents(QObject):
+    """Run split and hotkey reactions on the UI thread immediately.
+
+    The splitter threads and the keyboard listener can't touch Qt widgets, so
+    they set flags. Those flags used to be handled only on the next UI poll
+    tick (up to 1000/FPS ms later, e.g. 33 ms at FPS 30), which delayed the
+    split sent to LiveSplit and added that much jitter to split times.
+    Emitting a signal from another thread queues the slot on the UI thread's
+    event loop, so it runs right away (typically well under a millisecond).
+    The poll tick still checks the flags too, as a fallback.
+    """
+
+    split_flags = pyqtSignal()
+    hotkey_flags = pyqtSignal()
+
+    def __init__(self, on_split, on_hotkey) -> None:
+        super().__init__()
+        self._on_split = on_split
+        self._on_hotkey = on_hotkey
+        self.split_flags.connect(self._split_slot)
+        self.hotkey_flags.connect(self._hotkey_slot)
+
+    @pyqtSlot()
+    def _split_slot(self) -> None:
+        try:
+            self._on_split()
+        except Exception as exc:
+            log_slot_error("Instant split", exc)
+
+    @pyqtSlot()
+    def _hotkey_slot(self) -> None:
+        try:
+            self._on_hotkey()
+        except Exception as exc:
+            log_slot_error("Instant hotkey", exc)
 
 
 class UIController:
@@ -390,6 +437,13 @@ class UIController:
         # Start Polling #
         #               #
         #################
+
+        # Act on splitter / hotkey flags as soon as they're set (see
+        # _InstantEvents); the poller below remains as a fallback
+        self._instant = _InstantEvents(
+            self._react_to_split_flags, self._react_to_hotkey_flags
+        )
+        self._splitter.on_action = self._instant.split_flags.emit
 
         # Start keyboard listener
         self._keyboard = UIKeyboardController()
@@ -2566,8 +2620,10 @@ class UIController:
 
                 return
 
-        # Use #2 (set "hotkey pressed" flag for _react_to_hotkey_flags)
+        # Use #2 (set "hotkey pressed" flag for _react_to_hotkey_flags, which
+        # runs right away via _InstantEvents)
         if not self._settings_window.isVisible():
+            flag_set = False
             for hotkey_pressed, setting in {
                 "_split_hotkey_pressed": ("SPLIT_HOTKEY_NAME", "SPLIT_HOTKEY_CODE"),
                 "_reset_hotkey_pressed": ("RESET_HOTKEY_NAME", "RESET_HOTKEY_CODE"),
@@ -2595,9 +2651,13 @@ class UIController:
                 if platform.system() in ("Windows", "Darwin"):
                     if str(key_code) == settings_code:
                         setattr(self, hotkey_pressed, True)
+                        flag_set = True
                 else:
                     if str(key_name) == settings_name and str(key_code) == settings_code:
                         setattr(self, hotkey_pressed, True)
+                        flag_set = True
+            if flag_set:
+                self._instant.hotkey_flags.emit()
 
     def _react_to_hotkey_flags(self) -> None:
         """React to the flags set in _handle_key_press for hotkeys.
