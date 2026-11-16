@@ -24,22 +24,25 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QWidget
 
 
-class ViewModeSwitch(QWidget):
+class ViewModeSwitch(QPushButton):
     """Segmented switch: the highlighted half is the current view.
 
     Sits where the Minimal view button used to (the layouts set its geometry
     the same way). Emits ``mode_chosen(True)`` for Minimal, ``False`` for Full.
-    Styled in ui_style_sheet via the objectNames below.
+
+    The switch itself is a plain QPushButton, so its track is drawn exactly
+    like every other button (on macOS that's a gradient with a light top
+    edge, not the flat stylesheet color). The two halves sit on top of it,
+    transparent; the active half is a translucent pill, so the button's own
+    shading shows through. Styled in ui_style_sheet via the objectNames below.
     """
 
     mode_chosen = pyqtSignal(bool)
 
     def __init__(self, parent: QWidget = None) -> None:
         super().__init__(parent)
-        # One rounded track (styled as QWidget#viewSwitch) with the two halves
-        # inside it; the active half is drawn as a pill on the track
         self.setObjectName("viewSwitch")
-        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setFocusPolicy(Qt.NoFocus)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(0)
@@ -69,6 +72,14 @@ class ViewModeSwitch(QWidget):
         self.minimal_button.toggled.connect(
             lambda on: self.mode_chosen.emit(True) if on else None
         )
+        # Pressing the switch itself (its 2 px rim, or a press from
+        # accessibility/VoiceOver, which reaches the switch rather than a
+        # half) flips to the other view
+        self.clicked.connect(self._flip)
+
+    def _flip(self) -> None:
+        other = self.full_button if self.minimal_button.isChecked() else self.minimal_button
+        other.setChecked(True)  # emits mode_chosen via toggled
 
     def set_minimal(self, minimal: bool) -> None:
         """Show which view is active (doesn't emit mode_chosen)."""
