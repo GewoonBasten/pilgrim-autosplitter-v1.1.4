@@ -151,7 +151,7 @@ class _MissedSplitDialog(QDialog):
         apply = QPushButton("Set")
         apply.clicked.connect(self._apply)
         # Only the threshold field is highlighted when the window opens (no
-        # blue default button next to it)
+        # blue default button next to it); Enter is handled in keyPressEvent
         for button in (cancel, apply):
             button.setAutoDefault(False)
             button.setDefault(False)
@@ -161,6 +161,15 @@ class _MissedSplitDialog(QDialog):
 
         self._show(0)
         self._threshold.setFocus()
+
+    def keyPressEvent(self, event) -> None:
+        """Enter/Return applies the threshold (there's no default button, so
+        only the threshold field is highlighted); Escape still cancels."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self._threshold.interpretText()
+            self._apply()
+            return
+        super().keyPressEvent(event)
 
     def select(self, index: int) -> None:
         self._picker.setCurrentIndex(index)
