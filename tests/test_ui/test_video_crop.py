@@ -112,3 +112,51 @@ def test_reset_insets_clears_all(crop_ctrl):
         "VIDEO_CROP_INSET_BOTTOM",
     ):
         assert stored[key] == 0
+
+
+def _show_size(crop, size):
+    crop._ctrl._splitter.source_size = size
+    crop.refresh_for_capture_size()
+
+
+def test_spinboxes_follow_capture_size(crop_ctrl):
+    crop, stored = crop_ctrl
+    mw = crop._ctrl._main_window
+    stored.update(
+        VIDEO_CROP_INSET_LEFT=316,
+        VIDEO_CROP_INSET_RIGHT=322,
+        VIDEO_CROP_REF_WIDTH=2048,
+        VIDEO_CROP_REF_HEIGHT=1080,
+    )
+    crop.sync_from_settings()
+    _show_size(crop, (2048, 1080))
+    assert crop.tuple_from_widgets() == (316, 322, 0, 0)
+
+    # OBS switches the card to 1920 wide: numbers follow, stored crop doesn't
+    _show_size(crop, (1920, 1080))
+    assert crop.tuple_from_widgets() == (296, 302, 0, 0)
+    assert stored["VIDEO_CROP_INSET_LEFT"] == 316
+    assert stored["VIDEO_CROP_REF_WIDTH"] == 2048
+
+    # An edit at 1920 is saved at 1920
+    mw.video_crop_spin_left.setValue(300)
+    crop.on_spin_changed(300)
+    assert stored["VIDEO_CROP_INSET_LEFT"] == 300
+    assert stored["VIDEO_CROP_INSET_RIGHT"] == 302
+    assert stored["VIDEO_CROP_REF_WIDTH"] == 1920
+
+    # Undo brings back the crop as it was set at 2048
+    crop.undo()
+    assert stored["VIDEO_CROP_INSET_LEFT"] == 316
+    assert stored["VIDEO_CROP_REF_WIDTH"] == 2048
+    assert crop.tuple_from_widgets() == (296, 302, 0, 0)
+
+
+def test_old_crop_adopts_first_capture_size(crop_ctrl):
+    crop, stored = crop_ctrl
+    stored.update(VIDEO_CROP_INSET_LEFT=316, VIDEO_CROP_INSET_RIGHT=322)
+    crop.sync_from_settings()
+    _show_size(crop, (2048, 1080))
+    assert stored["VIDEO_CROP_REF_WIDTH"] == 2048
+    assert stored["VIDEO_CROP_REF_HEIGHT"] == 1080
+    assert crop.tuple_from_widgets() == (316, 322, 0, 0)

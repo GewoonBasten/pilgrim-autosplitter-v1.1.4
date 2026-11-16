@@ -72,6 +72,8 @@ PROFILE_SETTING_KEYS = (
     "VIDEO_CROP_INSET_RIGHT",
     "VIDEO_CROP_INSET_TOP",
     "VIDEO_CROP_INSET_BOTTOM",
+    "VIDEO_CROP_REF_WIDTH",
+    "VIDEO_CROP_REF_HEIGHT",
     "OPEN_SCREENSHOT_ON_CAPTURE",
 )
 PROFILE_BURST_SETTING_KEYS = (
@@ -502,6 +504,11 @@ class ProfileStore:
         for key, value in raw_settings.items():
             if isinstance(key, str) and key in PROFILE_SETTING_KEYS:
                 settings.set_value(key, value)
+        if "VIDEO_CROP_REF_WIDTH" not in raw_settings:
+            # Profile from before the crop followed the capture size: the
+            # first capture size seen becomes its reference
+            settings.set_value("VIDEO_CROP_REF_WIDTH", 0)
+            settings.set_value("VIDEO_CROP_REF_HEIGHT", 0)
         settings.set_program_vals(align_burst_fps_to_main=False)
         self.apply_burst_settings(payload)
         after_strip = self._ctrl._strip_layout_settings_tuple()

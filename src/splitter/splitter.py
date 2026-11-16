@@ -36,6 +36,7 @@ import numpy
 import settings
 from settings import COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT
 from splitter.capture_log import CaptureLog
+from splitter.crop_scale import scale_insets, valid_size
 from splitter.threshold_helper import MissedSplit
 from splitter.split_dir import SplitDir
 
@@ -48,8 +49,6 @@ cv2.setNumThreads(1)
 
 # Capture is limited to this size. Comparison happens at 320x240 and retro
 # consoles output ~480p, so larger modes only cost CPU (4K: ~3x 1080p).
-_MAX_CAPTURE_WIDTH = 1920
-_MAX_CAPTURE_HEIGHT = 1080
 
 # When the video source stops delivering frames: quick re-reads first (brief
 # glitch), then reopen the source every _RECONNECT_INTERVAL_S for up to
@@ -210,6 +209,9 @@ class Splitter:
         self.continue_recording = False
         self.recording_enabled = False
         self.result_text = None
+        # Raw capture size (before crop); kept across reconnects so a size
+        # switch by another app is noticed
+        self.source_size: Optional[Tuple[int, int]] = None
 
         # compare_split_thread
         self._compare_split_queue = Queue(10)
@@ -484,13 +486,13 @@ class Splitter:
 
         Set CAP_PROP_BUFFERSIZE to 1 to reduce stuttering.
 
-        On Windows, prefer the largest device mode up to 1920x1080 instead of
-        the DirectShow default media type — OBS Virtual Camera often defaults
-        to a small pin even when the canvas is 1080p. Never request the
-        comparison size (320x240); that forces a real low-res device mode.
-        Other platforms keep the source's native size unless it's above
-        1920x1080 (see _limit_capture_resolution). Software downscale to
-        comparison/UI size happens in _capture.
+        On Windows, prefer the largest device mode instead of the DirectShow
+        default media type — OBS Virtual Camera often defaults to a small pin
+        even when the canvas is 1080p. Never request the comparison size
+        (320x240); that forces a real low-res device mode. Other platforms
+        keep whatever size the source delivers. Software downscale to
+        comparison/UI size happens in _capture, and the crop follows the
+        capture size (see splitter.crop_scale).
 
         Returns:
             cv2.VideoCapture: The initialized and configured VideoCapture.
@@ -503,40 +505,32 @@ class Splitter:
             )
             self._prefer_source_capture_resolution(cap)
         else:
+            # Take the source as it comes: on macOS the capture card is shared
+            # with OBS, and asking for another format would switch OBS too
             cap = cv2.VideoCapture(settings.get_int("LAST_CAPTURE_SOURCE_INDEX"))
-            self._limit_capture_resolution(cap)
 
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         return cap
 
     @staticmethod
-    def _within_capture_limit(width: int, height: int) -> bool:
-        return 0 < width <= _MAX_CAPTURE_WIDTH and 0 < height <= _MAX_CAPTURE_HEIGHT
-
-    @staticmethod
-    def _capture_size(cap: cv2.VideoCapture) -> Tuple[int, int]:
-        try:
-            return (
-                int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0),
-                int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0),
-            )
-        except Exception:
-            return 0, 0
-
-    @staticmethod
     def _prefer_source_capture_resolution(cap: cv2.VideoCapture) -> None:
-        """Select the largest mode up to 1920x1080 the device will honor.
+        """Select the largest resolution mode the capture device will honor.
 
         Leaving size unset uses the driver's default format list entry, which
         is not always the OBS canvas / source size for Virtual Camera.
         """
-        best_w, best_h = Splitter._capture_size(cap)
-        best_area = (
-            best_w * best_h if Splitter._within_capture_limit(best_w, best_h) else 0
-        )
+        try:
+            best_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+            best_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        except Exception:
+            return
+
+        best_area = max(0, best_w) * max(0, best_h)
+        # High → low, including oversized values that many drivers clamp to max.
         for width, height in (
+            (4096, 2160),
+            (2560, 1440),
             (1920, 1080),
-            (1440, 1080),
             (1280, 720),
             (960, 540),
             (854, 480),
@@ -546,43 +540,21 @@ class Splitter:
             try:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+                got_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                got_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
             except Exception:
                 continue
-            got_w, got_h = Splitter._capture_size(cap)
-            if Splitter._within_capture_limit(got_w, got_h) and got_w * got_h > best_area:
-                best_area = got_w * got_h
+            area = got_w * got_h
+            if area > best_area:
+                best_area = area
                 best_w, best_h = got_w, got_h
 
-        if best_area > 0:
+        if best_w > 0 and best_h > 0:
             try:
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, best_w)
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, best_h)
             except Exception:
                 pass
-
-    @staticmethod
-    def _limit_capture_resolution(cap: cv2.VideoCapture) -> None:
-        """If the source is above 1920x1080, ask for 1080p (or 720p) instead.
-
-        Sources at or below the limit are left untouched. If the device won't
-        switch, its original size is restored and capture continues as is.
-        """
-        width, height = Splitter._capture_size(cap)
-        if width == 0 or Splitter._within_capture_limit(width, height):
-            return
-        for target_w, target_h in ((1920, 1080), (1440, 1080), (1280, 720)):
-            try:
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, target_w)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, target_h)
-            except Exception:
-                continue
-            if Splitter._within_capture_limit(*Splitter._capture_size(cap)):
-                return
-        try:
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-        except Exception:
-            pass
 
     def _capture(self) -> None:
         """Run the capture loop, and always clean up after it.
@@ -669,7 +641,8 @@ class Splitter:
                 last_refresh = now
             cfg = self._capture_cfg
 
-            frame = self._apply_source_crop(frame, cfg["crop"])
+            self._note_source_size(frame)
+            frame = self._apply_source_crop(frame, cfg["crop"], cfg["crop_ref"])
             comparison = cv2.resize(
                 frame, cfg["comparison_size"], interpolation=cv2.INTER_LINEAR
             )
@@ -796,6 +769,7 @@ class Splitter:
             ),
             "min_view": settings.get_bool("SHOW_MIN_VIEW"),
             "crop": self._read_crop_insets(),
+            "crop_ref": self._read_crop_ref_size(),
         }
 
     @staticmethod
@@ -807,6 +781,39 @@ class Splitter:
             settings.get_int_nonneg("VIDEO_CROP_INSET_TOP"),
             settings.get_int_nonneg("VIDEO_CROP_INSET_BOTTOM"),
         )
+
+    @staticmethod
+    def _read_crop_ref_size() -> Optional[Tuple[int, int]]:
+        """Capture size the crop insets were set at, or None when unknown."""
+        return valid_size(
+            (
+                settings.get_int_nonneg("VIDEO_CROP_REF_WIDTH"),
+                settings.get_int_nonneg("VIDEO_CROP_REF_HEIGHT"),
+            )
+        )
+
+    def _note_source_size(self, frame: numpy.ndarray) -> None:
+        """Track the raw capture size; log and show a message when it changes.
+
+        On macOS another app (OBS) can switch the capture card's format while
+        we're reading it. The crop follows the new size, but the user should
+        know it happened.
+        """
+        try:
+            size = (int(frame.shape[1]), int(frame.shape[0]))
+        except Exception:
+            return
+        previous = self.source_size
+        if size == previous:
+            return
+        self.source_size = size
+        if previous is not None:
+            self._log.write(
+                "capture_size_changed",
+                old=f"{previous[0]}x{previous[1]}",
+                new=f"{size[0]}x{size[1]}",
+            )
+            self.result_text = f"Capture size changed to {size[0]}x{size[1]}"
 
     def _log_capture_opened(self) -> None:
         """Log what the device actually delivers (size, format, reported fps)."""
@@ -837,6 +844,7 @@ class Splitter:
         self,
         frame: numpy.ndarray,
         insets: Optional[Tuple[int, int, int, int]] = None,
+        ref_size: Optional[Tuple[int, int]] = None,
     ) -> numpy.ndarray:
         """Trim pixels from each capture edge before resize/compare.
 
@@ -847,6 +855,9 @@ class Splitter:
         Args:
             frame: BGR image from VideoCapture.
             insets: (left, right, top, bottom); read from settings when None.
+            ref_size: Capture size the insets were set at. When the frame has
+                another size, the insets are scaled to it, so the same part of
+                the picture is cut off. None means use them as is.
 
         Returns:
             Cropped frame, or the original frame when crop is off or unsafe.
@@ -863,7 +874,9 @@ class Splitter:
 
             if insets is None:
                 insets = self._read_crop_insets()
-            left, right, top, bottom = insets
+            if sum(insets) == 0:
+                return frame
+            left, right, top, bottom = scale_insets(insets, ref_size, (fw, fh))
 
             if left + right + top + bottom == 0:
                 return frame

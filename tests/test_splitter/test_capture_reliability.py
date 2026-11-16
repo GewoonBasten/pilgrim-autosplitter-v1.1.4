@@ -123,28 +123,63 @@ class _FakeCap:
         return True
 
 
-def test_windows_mode_selection_caps_at_1080p():
+def test_windows_mode_selection_takes_largest_mode():
     cap = _FakeCap([(3840, 2160), (1920, 1080), (1280, 720)], start=(640, 480))
     Splitter._prefer_source_capture_resolution(cap)
-    assert cap.size == (1920, 1080)
-
-
-def test_large_source_is_limited_to_1080p():
-    cap = _FakeCap([(3840, 2160), (1920, 1080)], start=(3840, 2160))
-    Splitter._limit_capture_resolution(cap)
-    assert cap.size == (1920, 1080)
-
-
-def test_small_source_is_left_alone():
-    cap = _FakeCap([(1280, 720), (640, 480)], start=(640, 480))
-    Splitter._limit_capture_resolution(cap)
-    assert cap.size == (640, 480)
-
-
-def test_device_that_cant_go_lower_keeps_its_size():
-    cap = _FakeCap([(3840, 2160)], start=(3840, 2160))
-    Splitter._limit_capture_resolution(cap)
     assert cap.size == (3840, 2160)
+
+
+def _frame(width, height):
+    frame = numpy.zeros((height, width, 3), dtype=numpy.uint8)
+    frame[:, :, 0] = numpy.arange(width, dtype=numpy.uint32)[None, :] % 256
+    return frame
+
+
+def test_crop_follows_capture_size():
+    splitter = Splitter.__new__(Splitter)
+    insets = (316, 322, 0, 0)  # set at 2048x1080
+    same = splitter._apply_source_crop(_frame(2048, 1080), insets, (2048, 1080))
+    assert same.shape[:2] == (1080, 2048 - 316 - 322)
+
+    # OBS switched the card to 1920 wide: the same part of the picture
+    # is cut off, so the cropped width keeps the same share of the frame
+    out = splitter._apply_source_crop(_frame(1920, 1080), insets, (2048, 1080))
+    assert out.shape[:2] == (1080, 1920 - 296 - 302)
+    assert abs(out.shape[1] / 1920 - same.shape[1] / 2048) < 0.001
+
+
+def test_crop_without_reference_size_uses_pixels_as_is():
+    splitter = Splitter.__new__(Splitter)
+    out = splitter._apply_source_crop(_frame(1920, 1080), (10, 20, 5, 5), None)
+    assert out.shape[:2] == (1070, 1890)
+
+
+def test_size_change_is_logged_and_shown():
+    class _Log:
+        def __init__(self):
+            self.events = []
+
+        def write(self, event, **fields):
+            self.events.append((event, fields))
+
+    splitter = Splitter.__new__(Splitter)
+    splitter.source_size = None
+    splitter.result_text = None
+    splitter._log = _Log()
+
+    splitter._note_source_size(_frame(1920, 1080))
+    assert splitter.source_size == (1920, 1080)
+    assert splitter._log.events == [] and splitter.result_text is None
+
+    splitter._note_source_size(_frame(1920, 1080))
+    assert splitter._log.events == []
+
+    splitter._note_source_size(_frame(2048, 1080))
+    assert splitter.source_size == (2048, 1080)
+    assert splitter._log.events == [
+        ("capture_size_changed", {"old": "1920x1080", "new": "2048x1080"})
+    ]
+    assert splitter.result_text == "Capture size changed to 2048x1080"
 
 
 def test_stats_line_includes_cpu():

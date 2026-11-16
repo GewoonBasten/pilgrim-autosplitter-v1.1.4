@@ -377,7 +377,7 @@ def version_ge(version1: str, version2: str) -> bool:
 
 
 def _ensure_video_crop_defaults(settings: QSettings = settings) -> None:
-    """Populate video crop inset keys when missing (pixels trimmed per edge).
+    """Populate video crop keys when missing (pixels trimmed per edge).
 
     All zeros means no crop. Legacy VIDEO_CROP_* keys are ignored.
     """
@@ -386,6 +386,10 @@ def _ensure_video_crop_defaults(settings: QSettings = settings) -> None:
         "VIDEO_CROP_INSET_RIGHT": 0,
         "VIDEO_CROP_INSET_TOP": 0,
         "VIDEO_CROP_INSET_BOTTOM": 0,
+        # Capture size the insets were set at (0 = not known yet; the first
+        # capture size seen is adopted). Insets are scaled to other sizes.
+        "VIDEO_CROP_REF_WIDTH": 0,
+        "VIDEO_CROP_REF_HEIGHT": 0,
     }
     for key, value in defaults.items():
         if not settings.contains(key):

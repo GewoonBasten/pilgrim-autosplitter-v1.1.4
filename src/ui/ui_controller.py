@@ -2092,6 +2092,7 @@ class UIController:
         """
         try:
             self._update_video_feed()
+            self._video_crop.refresh_for_capture_size()
             self._update_video_record_overlay()
             self._update_video_info_overlay()
             self._update_video_burst_overlay()
