@@ -148,7 +148,7 @@ class _MissedSplitDialog(QDialog):
         buttons.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        apply = QPushButton("Set threshold")
+        apply = QPushButton("Set")
         apply.clicked.connect(self._apply)
         apply.setDefault(True)
         buttons.addWidget(cancel)
