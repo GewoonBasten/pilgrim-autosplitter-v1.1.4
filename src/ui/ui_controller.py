@@ -1942,9 +1942,9 @@ class UIController:
         )
         self._main_window.next_button.setGeometry(QRect(344 + left, 224 + top, 31, 31))
         self._main_window.min_view_button.setGeometry(
-            QRect(60 + left, 270 + top, 100, 31)
+            QRect(60 + left, 270 + top, 121, 31)
         )
-        self._main_window.video_title.setGeometry(QRect(161 + left, 270 + top, 213, 31))
+        self._main_window.video_title.setGeometry(QRect(182 + left, 270 + top, 192, 31))
         self._main_window.pause_button.setGeometry(QRect(60 + left, 310 + top, 121, 31))
         self._main_window.skip_button.setGeometry(QRect(125 + left, 350 + top, 56, 31))
         self._main_window.undo_button.setGeometry(QRect(60 + left, 350 + top, 56, 31))

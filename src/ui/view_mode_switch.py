@@ -32,9 +32,10 @@ class ViewModeSwitch(QPushButton):
 
     The switch itself is a plain QPushButton, so its track is drawn exactly
     like every other button (on macOS that's a gradient with a light top
-    edge, not the flat stylesheet color). The two halves sit on top of it,
-    transparent; the active half is a translucent pill, so the button's own
-    shading shows through. Styled in ui_style_sheet via the objectNames below.
+    edge, not the flat stylesheet color). The two halves cover it: the active
+    half is transparent, so it looks like a normal button; the inactive half
+    is dimmed like a disabled button until you hover over it. Styled in
+    ui_style_sheet via the objectNames below.
     """
 
     mode_chosen = pyqtSignal(bool)
@@ -44,7 +45,7 @@ class ViewModeSwitch(QPushButton):
         self.setObjectName("viewSwitch")
         self.setFocusPolicy(Qt.NoFocus)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
         self.full_button = QPushButton("Full", self)
@@ -72,9 +73,8 @@ class ViewModeSwitch(QPushButton):
         self.minimal_button.toggled.connect(
             lambda on: self.mode_chosen.emit(True) if on else None
         )
-        # Pressing the switch itself (its 2 px rim, or a press from
-        # accessibility/VoiceOver, which reaches the switch rather than a
-        # half) flips to the other view
+        # A press on the switch itself (from accessibility/VoiceOver, which
+        # reaches the switch rather than a half) flips to the other view
         self.clicked.connect(self._flip)
 
     def _flip(self) -> None:

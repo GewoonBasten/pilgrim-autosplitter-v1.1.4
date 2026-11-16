@@ -208,7 +208,9 @@ _SPLIT_320 = SplitColumnBottomPreset(
 )
 
 _CHROME_COMMON_DIR = ChromeDesignRect(60, 225, 180, 30)
-_CHROME_COMMON_MIN = ChromeDesignRect(60, 270, 100, 31)
+# Full | Minimal switch (121 wide: room for both words; matches Pause comp in
+# minimal view)
+_CHROME_COMMON_MIN = ChromeDesignRect(60, 270, 121, 31)
 
 _CHROME_480 = LayoutChromePreset(
     split_directory_box=ChromeDesignRect(247, 225, 785, 30),
@@ -244,7 +246,7 @@ _CHROME_320 = LayoutChromePreset(
     min_view_button=_CHROME_COMMON_MIN,
     split_name_label=ChromeDesignRect(424, 255, 254, 31),
     split_loop_label=ChromeDesignRect(424, 280, 254, 31),
-    video_title=ChromeDesignRect(180, 270, 80, 31),
+    video_title=ChromeDesignRect(188, 270, 80, 31),
     next_source_button=ChromeDesignRect(280, 270, 100, 31),
     previous_button=ChromeDesignRect(390, 270, 31, 31),
     next_button=ChromeDesignRect(680, 270, 31, 31),
@@ -265,6 +267,9 @@ _CHROME_432 = LayoutChromePreset(
     video_record_overlay=ChromeDesignRect(467, 319, 16, 16),
     video_info=ChromeDesignRect(0, 524, 310, 30),
     video_title_center_in_viewport=True,
+    # Narrower than the default so the centered title box starts after the
+    # Full | Minimal switch instead of covering its right side
+    video_title_viewport_width=180,
     next_source_right_of_viewport=True,
     nav_buttons_on_split_viewport=True,
     video_info_anchor_viewport=True,
