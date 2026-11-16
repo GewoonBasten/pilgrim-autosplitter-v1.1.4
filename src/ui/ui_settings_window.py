@@ -43,7 +43,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
-from ui.labels import SNAP_PEAK_HOTKEY_LABEL
+from ui.labels import MISSED_SPLIT_HOTKEY_LABEL, SNAP_PEAK_HOTKEY_LABEL
 from ui.window_chrome import disable_context_help
 
 
@@ -136,7 +136,7 @@ class UISettingsWindow(QDialog):
         # Left side widgets are, generally, this many pixels high
         self._LEFT_SIDE_WIDGET_HEIGHT = 27
 
-        self.setFixedSize(610, 422)
+        self.setFixedSize(610, 452)
         self.setWindowTitle("Settings")
 
         self.close_window_shortcut = QShortcut("ctrl+w", self)
@@ -155,7 +155,7 @@ class UISettingsWindow(QDialog):
 
         # Border
         self.border = QFrame(self)
-        self.border.setGeometry(QRect(10, 10, 590, 402))
+        self.border.setGeometry(QRect(10, 10, 590, 432))
         self.border.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.border.setObjectName("border")
 
@@ -643,16 +643,45 @@ class UISettingsWindow(QDialog):
             lambda: setattr(self.save_peak_hotkey_box, "key_code", "")
         )
 
+        # Missed split hotkey (opens the missed split dialog)
+        self.missed_split_hotkey_box = KeyLineEdit(self)
+        self.missed_split_hotkey_box.setGeometry(
+            QRect(410 + self._LEFT, 312 + self._TOP, 121, 25)
+        )
+        self.missed_split_hotkey_box.setReadOnly(True)
+
+        self._missed_split_hotkey_label = QLabel(MISSED_SPLIT_HOTKEY_LABEL, self)
+        self._missed_split_hotkey_label.setGeometry(
+            QRect(300 + self._LEFT, 310 + self._TOP, 100, 31)
+        )
+        self._missed_split_hotkey_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._missed_split_hotkey_label.setToolTip(
+            "Shows the best match for the last split you had to do by hand, "
+            "and offers to lower its threshold."
+        )
+
+        self._missed_split_hotkey_clear_button = QPushButton("clear", self)
+        self._missed_split_hotkey_clear_button.setGeometry(
+            QRect(545 + self._LEFT, 315 + self._TOP, 39, 20)
+        )
+        self._missed_split_hotkey_clear_button.setFocusPolicy(Qt.NoFocus)
+        self._missed_split_hotkey_clear_button.clicked.connect(
+            lambda: self.missed_split_hotkey_box.setText("")
+        )
+        self._missed_split_hotkey_clear_button.clicked.connect(
+            lambda: setattr(self.missed_split_hotkey_box, "key_code", "")
+        )
+
         # Toggle global hotkeys hotkey
         self.toggle_global_hotkeys_hotkey_box = KeyLineEdit(self)
         self.toggle_global_hotkeys_hotkey_box.setGeometry(
-            QRect(410 + self._LEFT, 312 + self._TOP, 121, 25)
+            QRect(410 + self._LEFT, 342 + self._TOP, 121, 25)
         )
         self.toggle_global_hotkeys_hotkey_box.setReadOnly(True)
 
         self._toggle_global_hotkeys_hotkey_label = QLabel("Toggle global", self)
         self._toggle_global_hotkeys_hotkey_label.setGeometry(
-            QRect(300 + self._LEFT, 310 + self._TOP, 100, 31)
+            QRect(300 + self._LEFT, 340 + self._TOP, 100, 31)
         )
         self._toggle_global_hotkeys_hotkey_label.setTextInteractionFlags(
             Qt.TextSelectableByMouse
@@ -660,7 +689,7 @@ class UISettingsWindow(QDialog):
 
         self._toggle_global_hotkeys_hotkey_clear_button = QPushButton("clear", self)
         self._toggle_global_hotkeys_hotkey_clear_button.setGeometry(
-            QRect(545 + self._LEFT, 315 + self._TOP, 39, 20)
+            QRect(545 + self._LEFT, 345 + self._TOP, 39, 20)
         )
         self._toggle_global_hotkeys_hotkey_clear_button.setFocusPolicy(Qt.NoFocus)
         self._toggle_global_hotkeys_hotkey_clear_button.clicked.connect(
@@ -673,13 +702,13 @@ class UISettingsWindow(QDialog):
         # Cancel button
         self.cancel_button = QPushButton("Cancel", self)
         self.cancel_button.setGeometry(
-            QRect(319 + self._LEFT, 356 + self._TOP, 111, 31)
+            QRect(319 + self._LEFT, 386 + self._TOP, 111, 31)
         )
         self.cancel_button.setFocusPolicy(Qt.NoFocus)
 
         # Save button
         self.save_button = QPushButton("Save", self)
-        self.save_button.setGeometry(QRect(459 + self._LEFT, 356 + self._TOP, 111, 31))
+        self.save_button.setGeometry(QRect(459 + self._LEFT, 386 + self._TOP, 111, 31))
         self.save_button.setFocusPolicy(Qt.NoFocus)
 
     def _blur_focused_descendant(self) -> None:

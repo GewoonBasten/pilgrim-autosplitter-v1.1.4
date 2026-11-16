@@ -31,7 +31,9 @@ live run, where it can differ ever so slightly.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 import math
+import os
 from pathlib import Path
 import re
 from typing import List, Optional, Tuple
@@ -73,6 +75,60 @@ class ThresholdAnalysis:
         if self.best_before_percent is None:
             return None
         return self.target_percent - self.best_before_percent
+
+
+@dataclass
+class MissedSplit:
+    """A split image left by hand (no autosplit), with its best match.
+
+    Percents are 0-1 here, like the splitter's own values.
+    """
+
+    split: object  # SplitDir._SplitImage
+    name: str
+    threshold: float
+    peak: float
+    best_before_peak: Optional[float]  # best score before the peak frame
+    frame: numpy.ndarray  # the peak frame (BGR, comparison size)
+    when: datetime
+
+    def suggested_percent(self) -> Optional[float]:
+        return suggest_threshold(
+            self.peak * 100,
+            None if self.best_before_peak is None else self.best_before_peak * 100,
+        )
+
+
+def apply_threshold(split, percent: float) -> Path:
+    """Write ``percent`` into the split image's file name and use it now.
+
+    Renames the file (_(98.27)_ flag) and updates the loaded split image in
+    place, so it takes effect immediately without reloading the splits (no
+    jump back to the first split mid-run). A later reload finds the renamed
+    file and reads the same threshold from its name.
+
+    Returns:
+        The new path.
+
+    Raises:
+        FileExistsError: A file with the new name already exists.
+        OSError: The rename failed.
+    """
+    old_path = Path(split._path)
+    new_path = old_path.with_name(name_with_threshold(old_path.name, percent))
+    if new_path != old_path:
+        if new_path.exists():
+            raise FileExistsError(f"A file named {new_path.name} already exists.")
+        old_path.rename(new_path)
+    split._path = str(new_path)
+    split.name = new_path.stem
+    split.threshold = percent / 100
+    split.threshold_is_default = False
+    try:
+        split.last_modified = os.path.getmtime(new_path)
+    except OSError:
+        pass
+    return new_path
 
 
 def load_split_template(path) -> Tuple[numpy.ndarray, Optional[numpy.ndarray], float]:

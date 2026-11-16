@@ -134,9 +134,10 @@ from ui.strip_typography import (
 from ui.layout_apply import apply_aspect_layout
 from ui.profile_store import ProfileStore
 from ui.video_crop import VideoCropController
-from ui.labels import SNAP_PEAK_HOTKEY_LABEL
+from ui.labels import MISSED_SPLIT_HOTKEY_LABEL, SNAP_PEAK_HOTKEY_LABEL
 from ui.screenshot_capture import ScreenshotCapture
 from ui.slot_errors import log_slot_error
+from ui.missed_split_dialog import run_missed_split_dialog
 from ui.threshold_helper_dialog import run_threshold_helper
 from ui.window_chrome import message_warning
 
@@ -293,6 +294,7 @@ class UIController:
         self._next_hotkey_pressed = False
         self._screenshot_hotkey_pressed = False
         self._save_peak_hotkey_pressed = False
+        self._missed_split_hotkey_pressed = False
         self._toggle_hotkeys_hotkey_pressed = False
 
         # Values for keeping display awake (see _wake_display)
@@ -1512,6 +1514,10 @@ class UIController:
                 settings.get_str("SAVE_PEAK_HOTKEY_NAME"),
                 settings.get_str("SAVE_PEAK_HOTKEY_CODE"),
             ),
+            self._settings_window.missed_split_hotkey_box: (
+                settings.get_str("MISSED_SPLIT_HOTKEY_NAME"),
+                settings.get_str("MISSED_SPLIT_HOTKEY_CODE"),
+            ),
             self._settings_window.toggle_global_hotkeys_hotkey_box: (
                 settings.get_str("TOGGLE_HOTKEYS_HOTKEY_NAME"),
                 settings.get_str("TOGGLE_HOTKEYS_HOTKEY_CODE"),
@@ -1646,6 +1652,10 @@ class UIController:
                 "SAVE_PEAK_HOTKEY_NAME",
                 "SAVE_PEAK_HOTKEY_CODE",
             ),
+            self._settings_window.missed_split_hotkey_box: (
+                "MISSED_SPLIT_HOTKEY_NAME",
+                "MISSED_SPLIT_HOTKEY_CODE",
+            ),
             self._settings_window.toggle_global_hotkeys_hotkey_box: (
                 "TOGGLE_HOTKEYS_HOTKEY_NAME",
                 "TOGGLE_HOTKEYS_HOTKEY_CODE",
@@ -1708,6 +1718,10 @@ class UIController:
             ("Next", self._settings_window.next_hotkey_box),
             ("Screenshot", self._settings_window.screenshot_hotkey_box),
             (SNAP_PEAK_HOTKEY_LABEL, self._settings_window.save_peak_hotkey_box),
+            (
+                MISSED_SPLIT_HOTKEY_LABEL,
+                self._settings_window.missed_split_hotkey_box,
+            ),
             ("Toggle Global Hotkeys", self._settings_window.toggle_global_hotkeys_hotkey_box),
         ]
         seen: dict = {}
@@ -2653,6 +2667,7 @@ class UIController:
             self._settings_window.next_hotkey_box,
             self._settings_window.screenshot_hotkey_box,
             self._settings_window.save_peak_hotkey_box,
+            self._settings_window.missed_split_hotkey_box,
             self._settings_window.toggle_global_hotkeys_hotkey_box,
         ]:
             if hotkey_box.hasFocus():
@@ -2688,6 +2703,10 @@ class UIController:
                 "_save_peak_hotkey_pressed": (
                     "SAVE_PEAK_HOTKEY_NAME",
                     "SAVE_PEAK_HOTKEY_CODE",
+                ),
+                "_missed_split_hotkey_pressed": (
+                    "MISSED_SPLIT_HOTKEY_NAME",
+                    "MISSED_SPLIT_HOTKEY_CODE",
                 ),
                 "_toggle_hotkeys_hotkey_pressed": (
                     "TOGGLE_HOTKEYS_HOTKEY_NAME",
@@ -2784,6 +2803,12 @@ class UIController:
             if hotkey_presses_allowed:
                 self._screenshot.save_peak_buffer()
             self._save_peak_hotkey_pressed = False
+
+        elif self._missed_split_hotkey_pressed:
+            # Clear first: the dialog runs its own event loop
+            self._missed_split_hotkey_pressed = False
+            if hotkey_presses_allowed:
+                run_missed_split_dialog(self)
 
     def _react_to_settings_menu_flags(self) -> None:
         """React to the flags set in _handle_key_press for updating hotkeys.

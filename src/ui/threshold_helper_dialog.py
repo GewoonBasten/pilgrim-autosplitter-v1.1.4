@@ -50,6 +50,7 @@ from PyQt5.QtWidgets import (
 from splitter.threshold_helper import (
     ThresholdAnalysis,
     analyze,
+    apply_threshold,
     burst_frames_in,
     format_percent,
     name_with_threshold,
@@ -291,7 +292,7 @@ class _ThresholdHelperDialog(QDialog):
         )
         confirm.setInformativeText(
             f"Renames {old_path.name}\nto {new_name}\n\n"
-            "Your splits reload and start again at the first split."
+            "It's used right away; your splits don't reload."
         )
         confirm.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
         confirm.setDefaultButton(QMessageBox.Yes)
@@ -299,9 +300,8 @@ class _ThresholdHelperDialog(QDialog):
             return
 
         try:
-            old_path.rename(new_path)
+            apply_threshold(self._split, r.suggested_percent)
         except OSError as exc:
             message_warning(self, _TITLE, "Couldn't rename the split image.", str(exc))
             return
-        self._ctrl._request_reset_splits()
         self.accept()

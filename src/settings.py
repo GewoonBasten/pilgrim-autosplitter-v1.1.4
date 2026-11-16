@@ -323,7 +323,12 @@ def set_program_vals(
             set_value("BURST_SHOTS_BASE_DIR", home_dir, settings)
 
     # Snap Peak hotkey (added after initial release; unset reads as "None")
-    for key in ("SAVE_PEAK_HOTKEY_NAME", "SAVE_PEAK_HOTKEY_CODE"):
+    for key in (
+        "SAVE_PEAK_HOTKEY_NAME",
+        "SAVE_PEAK_HOTKEY_CODE",
+        "MISSED_SPLIT_HOTKEY_NAME",
+        "MISSED_SPLIT_HOTKEY_CODE",
+    ):
         if not settings.contains(key) or get_str(key, settings) == "None":
             set_value(key, "", settings)
 
@@ -399,6 +404,7 @@ def unset_hotkey_bindings(settings: QSettings = settings) -> None:
     set_value("NEXT_HOTKEY_NAME", "", settings)
     set_value("SCREENSHOT_HOTKEY_NAME", "", settings)
     set_value("SAVE_PEAK_HOTKEY_NAME", "", settings)
+    set_value("MISSED_SPLIT_HOTKEY_NAME", "", settings)
     set_value("TOGGLE_HOTKEYS_HOTKEY_NAME", "", settings)
 
     # Key IDs
@@ -411,6 +417,7 @@ def unset_hotkey_bindings(settings: QSettings = settings) -> None:
     set_value("NEXT_HOTKEY_CODE", "", settings)
     set_value("SCREENSHOT_HOTKEY_CODE", "", settings)
     set_value("SAVE_PEAK_HOTKEY_CODE", "", settings)
+    set_value("MISSED_SPLIT_HOTKEY_CODE", "", settings)
     set_value("TOGGLE_HOTKEYS_HOTKEY_CODE", "", settings)
 
 

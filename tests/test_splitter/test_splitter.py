@@ -200,3 +200,42 @@ def test_set_next_capture_index_skips_missing_devices(splitter, monkeypatch):
     finally:
         _SETTINGS["LAST_CAPTURE_SOURCE_INDEX"] = 0
     assert saved["LAST_CAPTURE_SOURCE_INDEX"] == 2
+
+
+def test_split_by_hand_below_threshold_is_recorded_as_missed(splitter):
+    from ui.split_navigation import _change_split_image
+
+    close = _Split(value=120)  # gray 128 frames score ~96.9% against it
+    close.threshold = 0.99
+    splitter.splits = _Splits([close, _Split(value=0)])
+
+    def next_split():
+        splitter.splits.current_image_index = 1
+
+    splitter.restart()
+    assert _wait_until(lambda: (splitter.highest_percent or 0) > 0.9)
+    _change_split_image(splitter, next_split)  # the user splits by hand
+    assert _wait_until(lambda: len(splitter.missed_splits) == 1)
+    miss = splitter.missed_splits[-1]
+    assert miss.split is close
+    assert 0.9 < miss.peak < 0.99
+    assert miss.frame is not None
+    assert "Missed" in (splitter.result_text or "")
+
+
+def test_going_back_is_not_a_missed_split(splitter):
+    from ui.split_navigation import _change_split_image
+
+    close = _Split(value=120)
+    close.threshold = 0.99
+    splitter.splits = _Splits([_Split(value=0), close])
+    splitter.splits.current_image_index = 1
+    splitter.restart()
+    assert _wait_until(lambda: (splitter.highest_percent or 0) > 0.9)
+
+    def previous_split():
+        splitter.splits.current_image_index = 0
+
+    _change_split_image(splitter, previous_split)  # undo / previous
+    time.sleep(0.2)
+    assert len(splitter.missed_splits) == 0

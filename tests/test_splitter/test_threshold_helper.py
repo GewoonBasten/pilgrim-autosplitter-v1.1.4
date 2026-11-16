@@ -95,3 +95,47 @@ def test_name_with_threshold():
     assert name_with_threshold("shine.png", 98.27) == "shine_(98.27).png"
     assert name_with_threshold("shine_(95)_{d}.png", 98.5) == "shine_(98.5)_{d}.png"
     assert name_with_threshold("a_#2.5#_(90).png", 97.0) == "a_#2.5#_(97).png"
+
+
+def test_apply_threshold_renames_and_updates_in_place(tmp_path):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from splitter.threshold_helper import apply_threshold
+
+    path = tmp_path / "shine_(99.5)_{d}.png"
+    path.write_bytes(b"png")
+    split = SimpleNamespace(
+        _path=str(path), name=path.stem, threshold=0.995, threshold_is_default=False
+    )
+    new_path = apply_threshold(split, 98.08)
+    assert new_path.name == "shine_(98.08)_{d}.png"
+    assert new_path.is_file() and not path.exists()
+    assert split._path == str(new_path)
+    assert split.threshold == pytest.approx(0.9808)
+
+    other = tmp_path / "other.png"
+    other.write_bytes(b"png")
+    (tmp_path / "other_(97).png").write_bytes(b"taken")
+    clash = SimpleNamespace(_path=str(other), name="other", threshold=0.9, threshold_is_default=True)
+    with pytest.raises(FileExistsError):
+        apply_threshold(clash, 97.0)
+    assert clash.threshold == 0.9  # unchanged when the rename fails
+
+
+def test_missed_split_suggestion_uses_same_rule():
+    from datetime import datetime
+
+    from splitter.threshold_helper import MissedSplit
+
+    miss = MissedSplit(
+        split=None,
+        name="shine",
+        threshold=0.995,
+        peak=0.99,
+        best_before_peak=0.95,
+        frame=numpy.zeros((1, 1, 3), numpy.uint8),
+        when=datetime.now(),
+    )
+    assert miss.suggested_percent() == suggest_threshold(99.0, 95.0) == 96.8

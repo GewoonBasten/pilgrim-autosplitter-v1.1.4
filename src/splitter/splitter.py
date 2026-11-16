@@ -36,6 +36,7 @@ import numpy
 import settings
 from settings import COMPARISON_FRAME_WIDTH, COMPARISON_FRAME_HEIGHT
 from splitter.capture_log import CaptureLog
+from splitter.threshold_helper import MissedSplit
 from splitter.split_dir import SplitDir
 
 
@@ -231,6 +232,11 @@ class Splitter:
         self.changing_splits = False
         self.waiting_for_split_change = False
         self._match_seq = 0
+        # Splits left by hand without an autosplit, newest last (Missed split
+        # hotkey shows them)
+        self.missed_splits = deque(maxlen=10)
+        self._best_before_peak: Optional[float] = None
+        self._attempt_frames = 0
         self._replay_after_seq = None
         self._replay_from_key = None
         self._replay_deadline = 0.0
@@ -1027,6 +1033,8 @@ class Splitter:
         match_found = False
         self.match_percent = 0
         self.highest_percent = 0
+        self._best_before_peak = None
+        self._attempt_frames = 0
         with self._highest_peak_lock:
             self._highest_percent_frame = None
             self._highest_percent_value = 0.0
@@ -1060,12 +1068,23 @@ class Splitter:
 
             # Restart if the current split image is changed mid-run
             if self.changing_splits:
+                old_key = (self.splits.current_image_index, self.splits.current_loop)
+                missed = self._missed_split_record() if frames_compared > 0 else None
                 if frames_compared > 0:
                     self._log_split_attempt("left_without_match", frames_compared)
                 self.waiting_for_split_change = True
                 while self.changing_splits:
                     time.sleep(0.005)
                 self.waiting_for_split_change = False
+                new_key = (self.splits.current_image_index, self.splits.current_loop)
+                # Moving forward without an autosplit = split by hand (missed)
+                if (
+                    missed is not None
+                    and old_key[0] is not None
+                    and new_key[0] is not None
+                    and new_key > old_key
+                ):
+                    self._remember_missed_split(missed)
                 return self._look_for_split()
 
             # Get current image
@@ -1173,6 +1192,48 @@ class Splitter:
         if not self._compare_split_thread_finished:
             self._log.write("advance_wait_timeout", split=self._current_split_name())
 
+    def _missed_split_record(self) -> Optional[MissedSplit]:
+        """Snapshot this attempt's best match, if it never reached threshold."""
+        index = self.splits.current_image_index
+        if index is None or index >= len(self.splits.list):
+            return None
+        split = self.splits.list[index]
+        peak = self.highest_percent
+        if peak is None or peak >= split.threshold:
+            return None  # Not a "too strict threshold" miss
+        with self._highest_peak_lock:
+            frame = self._highest_percent_frame
+            frame = frame.copy() if frame is not None else None
+        if frame is None:
+            return None
+        return MissedSplit(
+            split=split,
+            name=split.stripped_name,
+            threshold=float(split.threshold),
+            peak=float(peak),
+            best_before_peak=self._best_before_peak,
+            frame=frame,
+            when=datetime.now(),
+        )
+
+    def _remember_missed_split(self, missed: MissedSplit) -> None:
+        """Keep the newest miss per split image and show a short notice."""
+        path = getattr(missed.split, "_path", None)
+        for old in [m for m in self.missed_splits if getattr(m.split, "_path", None) == path]:
+            self.missed_splits.remove(old)
+        self.missed_splits.append(missed)
+        self.result_text = (
+            f'Missed "{missed.name}": best {missed.peak * 100:.2f}% '
+            f"(threshold {missed.threshold * 100:.2f}%)"
+        )
+        self._log.write(
+            "missed_split",
+            split=missed.name,
+            peak=CaptureLog.pct(missed.peak),
+            threshold=CaptureLog.pct(missed.threshold),
+            best_before_peak=CaptureLog.pct(missed.best_before_peak),
+        )
+
     def _current_split_name(self) -> str:
         index = self.splits.current_image_index
         if index is None or index >= len(self.splits.list):
@@ -1221,7 +1282,12 @@ class Splitter:
         self.match_percent = self._get_match_percent(
             frame, self.splits.list[self.splits.current_image_index]
         )
+        self._attempt_frames += 1
         if self.match_percent > self.highest_percent:
+            # Best score among frames before this new peak (for the Missed
+            # split threshold suggestion)
+            if self._attempt_frames > 1:
+                self._best_before_peak = self.highest_percent
             self.highest_percent = self.match_percent
             with self._highest_peak_lock:
                 self._highest_percent_frame = frame.copy()
