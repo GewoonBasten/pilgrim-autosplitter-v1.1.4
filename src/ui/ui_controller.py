@@ -137,7 +137,7 @@ from ui.video_crop import VideoCropController
 from ui.labels import MISSED_SPLIT_HOTKEY_LABEL, SNAP_PEAK_HOTKEY_LABEL
 from ui.screenshot_capture import ScreenshotCapture
 from ui.slot_errors import log_slot_error
-from ui.missed_split_dialog import run_missed_split_dialog
+from ui.missed_split_dialog import show_missed_split_dialog
 from ui.threshold_helper_dialog import run_threshold_helper
 from ui.window_chrome import message_warning
 
@@ -407,6 +407,9 @@ class UIController:
         )
         self._main_window.threshold_helper_action.triggered.connect(
             lambda: run_threshold_helper(self)
+        )
+        self._main_window.missed_splits_action.triggered.connect(
+            lambda: show_missed_split_dialog(self)
         )
         self._main_window.profile_load_action.triggered.connect(
             self._profiles.load_profile_via_dialog
@@ -1304,6 +1307,34 @@ class UIController:
 
         # Restart recording
         self._splitter.restart_record_thread()
+
+    def _missplit(self) -> None:
+        """Missplit hotkey: the autosplitter missed this split.
+
+        Records how close it got, then splits exactly like an autosplit would
+        (LiveSplit message / split hotkey, pause or dummy handling, next split
+        image), then shows the suggestion window without taking focus.
+        """
+        splitter = self._splitter
+        index = splitter.splits.current_image_index
+        if index is None or splitter.match_percent is None:
+            return  # Not looking for a split right now (paused, delay, ...)
+        split = splitter.splits.list[index]
+        missed = splitter.record_missed_split()
+
+        if split.pause_flag:
+            splitter.save_recording = True
+            splitter.pause_split_action = True
+        elif split.dummy_flag:
+            splitter.continue_recording = True
+            splitter.dummy_split_action = True
+        else:
+            splitter.save_recording = True
+            splitter.normal_split_action = True
+        self._react_to_split_flags()
+
+        if missed is not None:
+            show_missed_split_dialog(self, select=missed, take_focus=False)
 
     def _set_split_dir_path(self) -> None:
         """Prompt the user to select a split image directory, then open the new
@@ -2805,10 +2836,9 @@ class UIController:
             self._save_peak_hotkey_pressed = False
 
         elif self._missed_split_hotkey_pressed:
-            # Clear first: the dialog runs its own event loop
             self._missed_split_hotkey_pressed = False
             if hotkey_presses_allowed:
-                run_missed_split_dialog(self)
+                self._missplit()
 
     def _react_to_settings_menu_flags(self) -> None:
         """React to the flags set in _handle_key_press for updating hotkeys.

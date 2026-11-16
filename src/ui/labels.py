@@ -22,6 +22,6 @@
 
 PEAK_BUFFER_SUBDIR = "peak_buffer"
 SNAP_PEAK_HOTKEY_LABEL = "Snap Peak"
-MISSED_SPLIT_HOTKEY_LABEL = "Missed split"
+MISSED_SPLIT_HOTKEY_LABEL = "Missplit"
 PEAK_BUFFER_DIALOG_TITLE = "Snapped Peak Buffer"
 PEAK_BUFFER_SAVED_SUMMARY = "Peak Buffer saved to:"

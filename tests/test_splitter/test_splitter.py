@@ -239,3 +239,30 @@ def test_going_back_is_not_a_missed_split(splitter):
     _change_split_image(splitter, previous_split)  # undo / previous
     time.sleep(0.2)
     assert len(splitter.missed_splits) == 0
+
+
+def test_missplit_records_once_then_split_moves_on(splitter):
+    from ui.split_navigation import _change_split_image
+
+    close = _Split(value=120)
+    close.threshold = 0.99
+    splitter.splits = _Splits([close, _Split(value=0)])
+    splitter.restart()
+    assert _wait_until(lambda: (splitter.highest_percent or 0) > 0.9)
+
+    miss = splitter.record_missed_split()  # what the Missplit hotkey does
+    assert miss is not None and miss.split is close
+    assert list(splitter.missed_splits) == [miss]
+
+    def next_split():
+        splitter.splits.current_image_index = 1
+
+    _change_split_image(splitter, next_split)  # ...then it splits
+    assert _wait_until(lambda: splitter.match_percent is not None)
+    time.sleep(0.1)
+    assert list(splitter.missed_splits) == [miss]  # not recorded twice
+
+
+def test_missplit_does_nothing_when_not_looking(splitter):
+    splitter.splits = _Splits([_Split(value=0)])
+    assert splitter.record_missed_split() is None  # compare thread not running

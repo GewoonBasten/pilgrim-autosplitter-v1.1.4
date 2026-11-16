@@ -18,9 +18,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Missed split dialog (opened with the Missed split hotkey).
+"""Missed split window (Missplit hotkey, or Autosplitter Settings ▸ Missed splits).
 
-When you split by hand because the autosplitter didn't, this shows the best
+When the autosplitter missed a split (Missplit hotkey, or splitting by hand
+while the best match stayed under the threshold), this shows the best
 match it saw for that split image, the frame that scored it, and a threshold
 that would have caught it (same rule as the threshold helper: near the middle
 between that frame and the best frame before it, leaning slightly lower).
@@ -31,7 +32,7 @@ moment (then a lower threshold wouldn't help).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, List, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont, QImage, QPixmap
@@ -54,18 +55,43 @@ _TITLE = "Missed split"
 _THUMB_W, _THUMB_H = 240, 180
 
 
-def run_missed_split_dialog(ctrl: "UIController") -> None:
-    misses = list(ctrl._splitter.missed_splits)
+def show_missed_split_dialog(
+    ctrl: "UIController",
+    select: Optional[MissedSplit] = None,
+    take_focus: bool = True,
+) -> None:
+    """Show the missed splits (newest first), with ``select`` chosen.
+
+    Non-modal: splitting carries on while it's open. From the Missplit hotkey
+    it opens without taking focus, so the game keeps keyboard input.
+    """
+    misses = list(reversed(ctrl._splitter.missed_splits))
     if not misses:
-        message_information(
-            ctrl._main_window,
-            _TITLE,
-            "No missed splits yet.",
-            "When you split by hand because the autosplitter didn't, press this "
-            "hotkey to see how close it got and fix the threshold.",
-        )
+        if take_focus:
+            message_information(
+                ctrl._main_window,
+                _TITLE,
+                "No missed splits yet.",
+                "When the autosplitter misses a split, press the Missplit hotkey: "
+                "it splits and shows how close it got, with a suggested threshold.",
+            )
         return
-    _MissedSplitDialog(ctrl, list(reversed(misses))).exec_()
+
+    previous = getattr(ctrl, "_missed_split_dialog", None)
+    if previous is not None:
+        try:
+            previous.close()
+        except RuntimeError:
+            pass
+
+    dialog = _MissedSplitDialog(ctrl, misses)
+    if select is not None and select in misses:
+        dialog.select(misses.index(select))
+    dialog.setModal(False)
+    if not take_focus:
+        dialog.setAttribute(Qt.WA_ShowWithoutActivating)
+    ctrl._missed_split_dialog = dialog
+    dialog.show()
 
 
 def _thumb_label() -> QLabel:
@@ -152,6 +178,10 @@ class _MissedSplitDialog(QDialog):
         layout.addLayout(buttons)
 
         self._show(0)
+
+    def select(self, index: int) -> None:
+        self._picker.setCurrentIndex(index)
+        self._show(index)
 
     def _current(self) -> MissedSplit:
         return self._misses[max(0, self._picker.currentIndex())]
