@@ -47,6 +47,7 @@ style_dict_dark = {
     "button_fill_color": "#4e4e4e",
     "switch_on_fill_color": "#767676",
     "switch_off_fill_color": "#363636",
+    "switch_track_border_color": "#5e5e5e",
     "switch_off_text_color": "#b4b4b4",
     "text_and_borders": "white",
 }
@@ -176,13 +177,23 @@ style_sheet_dark = Template(
         padding-top: 2px;
         padding-left: 2px;
     }
+    QWidget#viewSwitch {
+        background-color: $switch_off_fill_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 7px;
+    }
     QPushButton#viewSwitchFull, QPushButton#viewSwitchMinimal {
         padding: 0px;
-        background-color: $switch_off_fill_color;
+        border: none;
+        border-radius: 5px;
+        background-color: transparent;
         color: $switch_off_text_color;
     }
+    QPushButton#viewSwitchFull:pressed, QPushButton#viewSwitchMinimal:pressed {
+        padding: 0px;
+    }
     QPushButton#viewSwitchFull:hover, QPushButton#viewSwitchMinimal:hover {
-        background-color: $hover_button_fill_color;
+        color: $text_and_borders;
     }
     QPushButton#viewSwitchFull:checked, QPushButton#viewSwitchMinimal:checked {
         background-color: $switch_on_fill_color;
@@ -305,6 +316,7 @@ style_dict_light = {
     "button_fill_color": "#aaaaaa",
     "switch_on_fill_color": "#f2f2f2",
     "switch_off_fill_color": "#a2a2a2",
+    "switch_track_border_color": "#7d7d7d",
     "switch_off_text_color": "#2e2e2e",
     "text_and_borders": "#202020",
 }
@@ -426,13 +438,23 @@ style_sheet_light = Template(
         padding-top: 2px;
         padding-left: 2px;
     }
+    QWidget#viewSwitch {
+        background-color: $switch_off_fill_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 7px;
+    }
     QPushButton#viewSwitchFull, QPushButton#viewSwitchMinimal {
         padding: 0px;
-        background-color: $switch_off_fill_color;
+        border: none;
+        border-radius: 5px;
+        background-color: transparent;
         color: $switch_off_text_color;
     }
+    QPushButton#viewSwitchFull:pressed, QPushButton#viewSwitchMinimal:pressed {
+        padding: 0px;
+    }
     QPushButton#viewSwitchFull:hover, QPushButton#viewSwitchMinimal:hover {
-        background-color: $hover_button_fill_color;
+        color: $text_and_borders;
     }
     QPushButton#viewSwitchFull:checked, QPushButton#viewSwitchMinimal:checked {
         background-color: $switch_on_fill_color;

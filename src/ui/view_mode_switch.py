@@ -36,9 +36,13 @@ class ViewModeSwitch(QWidget):
 
     def __init__(self, parent: QWidget = None) -> None:
         super().__init__(parent)
+        # One rounded track (styled as QWidget#viewSwitch) with the two halves
+        # inside it; the active half is drawn as a pill on the track
+        self.setObjectName("viewSwitch")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(1)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(0)
 
         self.full_button = QPushButton("Full", self)
         self.full_button.setObjectName("viewSwitchFull")
