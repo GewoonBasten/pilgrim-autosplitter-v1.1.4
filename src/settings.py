@@ -34,7 +34,7 @@ COMPARISON_FRAME_WIDTH = 320
 COMPARISON_FRAME_HEIGHT = 240
 
 # Pilgrim Autosplitter's current version number (fork tag; upstream release is v1.1.0).
-VERSION_NUMBER = "v1.1.3"
+VERSION_NUMBER = "v1.1.4"
 
 # The URL of Pilgrim Autosplitter's GitHub repo
 REPO_URL = "https://github.com/pilgrimtabby/pilgrim-autosplitter/"
