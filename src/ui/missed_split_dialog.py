@@ -43,7 +43,13 @@ from PyQt5.QtWidgets import (
     QVBoxLayout,
 )
 
-from splitter.threshold_helper import MissedSplit, apply_threshold, format_percent
+from splitter.threshold_helper import (
+    MissedSplit,
+    ThresholdState,
+    apply_threshold,
+    format_percent,
+)
+from ui.threshold_undo import record_threshold_change
 from ui.window_chrome import disable_context_help, message_information, message_warning
 
 if TYPE_CHECKING:
@@ -192,6 +198,7 @@ class _MissedSplitDialog(QDialog):
         if not Path(miss.split._path).is_file():
             message_warning(self, _TITLE, "That split image file no longer exists.")
             return
+        before = ThresholdState(miss.split)
         try:
             apply_threshold(miss.split, value)
         except OSError as exc:
@@ -201,6 +208,7 @@ class _MissedSplitDialog(QDialog):
             self._ctrl._splitter.missed_splits.remove(miss)
         except ValueError:
             pass
+        record_threshold_change(self._ctrl, miss.split, before)
         self._ctrl._splitter.result_text = (
             f'"{miss.name}" threshold set to {format_percent(value)}%'
         )

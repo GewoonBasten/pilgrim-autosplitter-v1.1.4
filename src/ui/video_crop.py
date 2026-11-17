@@ -30,9 +30,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QKeySequence
-from PyQt5.QtWidgets import QShortcut
 
 import settings
 from splitter.crop_scale import scale_insets, valid_size
@@ -65,13 +62,8 @@ class VideoCropController:
         self._state: CropState = ((0, 0, 0, 0), None)
         self._shown_size: Size = None
         self._undo_guard = False
-        mw = controller._main_window
-        self._undo_shortcut = QShortcut(QKeySequence.Undo, mw)
-        self._undo_shortcut.setContext(Qt.WindowShortcut)
-        self._undo_shortcut.activated.connect(self.undo)
-        self._redo_shortcut = QShortcut(QKeySequence.Redo, mw)
-        self._redo_shortcut.setContext(Qt.WindowShortcut)
-        self._redo_shortcut.activated.connect(self.redo)
+        # Cmd/Ctrl+Z is shared with other actions (see ui.undo_history)
+        self._history = getattr(controller, "_undo_history", None)
         self.sync_from_settings()
 
     def wire_controls(self) -> None:
@@ -183,8 +175,12 @@ class VideoCropController:
             self._redo_stack.pop(0)
 
     def _update_shortcuts(self) -> None:
-        self._undo_shortcut.setEnabled(bool(self._undo_stack))
-        self._redo_shortcut.setEnabled(bool(self._redo_stack))
+        """Shortcuts live in the shared undo history now."""
+
+    def _record(self) -> None:
+        """Put this crop change on the shared undo list."""
+        if self._history is not None:
+            self._history.push("crop", self.undo, self.redo)
 
     def _update_reset_enabled(self) -> None:
         self._ctrl._main_window.video_crop_btn_reset.setEnabled(
@@ -206,6 +202,7 @@ class VideoCropController:
         size = self._capture_size()
         self._state = (curr, size if size is not None else self._state[1])
         self._persist_state(self._state)
+        self._record()
         self._update_shortcuts()
         self._update_reset_enabled()
 
@@ -229,6 +226,7 @@ class VideoCropController:
         if self._state[0] != (0, 0, 0, 0):
             self._undo_stack.append(self._state)
             self._trim_undo_stack()
+            self._record()
         size = self._capture_size()
         self._show_state(((0, 0, 0, 0), size if size is not None else self._state[1]))
 
@@ -248,6 +246,8 @@ class VideoCropController:
             self.apply_tuple_to_widgets(self._shown(self._state))
             self._undo_stack.clear()
             self._redo_stack.clear()
+            if getattr(self, "_history", None) is not None:
+                self._history.drop("crop")
         finally:
             self._undo_guard = False
         self._update_shortcuts()

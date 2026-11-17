@@ -133,11 +133,13 @@ from ui.strip_typography import (
 )
 from ui.layout_apply import apply_aspect_layout
 from ui.profile_store import ProfileStore
+from ui.undo_history import UndoHistory
 from ui.video_crop import VideoCropController
 from ui.labels import MISSED_SPLIT_HOTKEY_LABEL, SNAP_PEAK_HOTKEY_LABEL
 from ui.screenshot_capture import ScreenshotCapture
 from ui.slot_errors import log_slot_error
 from ui.missed_split_dialog import show_missed_split_dialog
+from ui.mask_tool_dialog import run_mask_tool
 from ui.threshold_helper_dialog import run_threshold_helper
 from ui.window_chrome import message_warning
 
@@ -219,6 +221,7 @@ class UIController:
         self._strip_typography = StripTypographyApplier(self)
         self._screenshot = ScreenshotCapture(self)
         self._profiles = ProfileStore(self)
+        self._undo_history = UndoHistory(self._main_window)
         self._video_crop = VideoCropController(self)
         self._livesplit_ws_server: Optional[Any] = None
         self._lso = LiveSplitTimerSync()
@@ -402,6 +405,9 @@ class UIController:
         )
         self._main_window.threshold_helper_action.triggered.connect(
             lambda: run_threshold_helper(self)
+        )
+        self._main_window.mask_tool_action.triggered.connect(
+            lambda: run_mask_tool(self)
         )
         self._main_window.profile_load_action.triggered.connect(
             self._profiles.load_profile_via_dialog

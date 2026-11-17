@@ -279,6 +279,14 @@ style_sheet_dark = Template(
     QLabel#thresholdMuted {
         color: $disabled_button_text_color;
     }
+    QWidget#maskFileRow {
+        background-color: $switch_track_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 4px;
+    }
+    QWidget#maskFileRow QLabel {
+        background-color: transparent;
+    }
     QLabel#video_viewport_border,
     QLabel#split_viewport_border {
         background-color: transparent;
@@ -570,6 +578,14 @@ style_sheet_light = Template(
     }
     QLabel#thresholdMuted {
         color: $disabled_button_text_color;
+    }
+    QWidget#maskFileRow {
+        background-color: $switch_track_color;
+        border: 1px solid $switch_track_border_color;
+        border-radius: 4px;
+    }
+    QWidget#maskFileRow QLabel {
+        background-color: transparent;
     }
     QLabel#video_viewport_border,
     QLabel#split_viewport_border {

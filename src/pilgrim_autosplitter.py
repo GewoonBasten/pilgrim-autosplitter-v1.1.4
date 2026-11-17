@@ -86,6 +86,11 @@ class PilgrimAutosplitter:
         self.app.setStyle("fusion")
         self.app.setApplicationName("Pilgrim Autosplitter")
 
+        # Correct colors on wide-color screens (OLED monitors) on macOS
+        from ui.mac_color_space import install as install_srgb_windows
+
+        install_srgb_windows(self.app)
+
         # Set taskbar icons. Doesn't seem to really do anything, but it's a
         # work in progress so I'll leave it for now
         if platform.system() == "Windows":

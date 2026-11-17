@@ -256,6 +256,7 @@ class UIMainWindow(QMainWindow):
         self.capture_log_action.setCheckable(True)
         self.open_capture_log_action = QAction("Open capture log folder", self)
         self.threshold_helper_action = QAction("Threshold helper", self)
+        self.mask_tool_action = QAction("Mask tool", self)
 
         self._menu_bar = QMenuBar(self._container)
         self.setMenuBar(self._menu_bar)
@@ -264,6 +265,7 @@ class UIMainWindow(QMainWindow):
         self._menu_bar_dropdown.addAction(self.settings_action)
         self._menu_bar_dropdown.addAction(self.help_action)
         self._menu_bar_dropdown.addAction(self.threshold_helper_action)
+        self._menu_bar_dropdown.addAction(self.mask_tool_action)
         self._menu_bar_dropdown.addSeparator()
         self._menu_bar_dropdown.addAction(self.capture_log_action)
         self._menu_bar_dropdown.addAction(self.open_capture_log_action)

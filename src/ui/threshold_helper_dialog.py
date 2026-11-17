@@ -29,6 +29,7 @@ Set (or Enter) writes it into the file name; the splits don't reload.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
@@ -48,11 +49,14 @@ from PyQt5.QtWidgets import (
 
 from splitter.threshold_helper import (
     ThresholdAnalysis,
+    ThresholdState,
     analyze,
     apply_threshold,
     burst_frames_in,
     format_percent,
 )
+from ui import recent_folders
+from ui.threshold_undo import record_threshold_change
 from ui.window_chrome import disable_context_help, message_warning
 
 if TYPE_CHECKING:
@@ -74,7 +78,17 @@ def run_threshold_helper(ctrl: "UIController") -> None:
             "The helper works on the split image that's currently shown.",
         )
         return
-    _ThresholdHelperDialog(ctrl, splits.list[index]).exec_()
+    open_threshold_helper(ctrl, splits.list[index])
+
+
+def open_threshold_helper(
+    ctrl: "UIController", split, frame_path: Optional[str] = None
+) -> None:
+    """Open the helper for ``split``; with ``frame_path``, that frame is chosen."""
+    dialog = _ThresholdHelperDialog(ctrl, split)
+    if frame_path:
+        dialog.use_frame(frame_path)
+    dialog.exec_()
 
 
 def _pct(value: float) -> str:
@@ -104,7 +118,6 @@ class _ThresholdHelperDialog(QDialog):
         self._ctrl = ctrl
         self._split = split
         self._result: Optional[ThresholdAnalysis] = None
-        self._current = round(float(split.threshold) * 100, 2)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
@@ -115,9 +128,9 @@ class _ThresholdHelperDialog(QDialog):
         bold = QFont(name.font())
         bold.setBold(True)
         name.setFont(bold)
-        layout.addWidget(name)
+        layout.addWidget(name, 0, Qt.AlignHCenter)
         layout.addSpacing(2)
-        layout.addWidget(_muted(_HINT))
+        layout.addWidget(_muted(_HINT), 0, Qt.AlignHCenter)
         layout.addSpacing(14)
 
         # Split image | frame slot, with a caption under each
@@ -143,32 +156,43 @@ class _ThresholdHelperDialog(QDialog):
         pictures.addWidget(self._slot, 0, 1)
         self._slot_caption = _muted("Split frame")
         pictures.addWidget(self._slot_caption, 1, 1, Qt.AlignHCenter)
-        layout.addLayout(pictures)
+        centered = QHBoxLayout()
+        centered.addStretch(1)
+        centered.addLayout(pictures)
+        centered.addStretch(1)
+        layout.addLayout(centered)
         layout.addSpacing(12)
 
-        # One line about the frames before the split frame
+        # Best earlier frame (empty until a frame is picked)
         self._earlier = _muted(" ")
-        self._earlier.setWordWrap(True)
-        self._earlier.setFixedWidth(2 * (_THUMB.width() + 2) + 14)
+        self._earlier.setAlignment(Qt.AlignHCenter)
         layout.addWidget(self._earlier)
-        layout.addSpacing(10)
+        layout.addSpacing(6)
 
-        # Threshold, then the buttons, on one row
-        bottom = QHBoxLayout()
-        bottom.setSpacing(8)
-        bottom.addWidget(QLabel("Threshold"))
+        # Suggested threshold, centered; empty until a frame is picked
+        threshold_row = QHBoxLayout()
+        threshold_row.setSpacing(8)
+        threshold_row.addStretch(1)
+        threshold_row.addWidget(QLabel("Suggested threshold"))
         self._threshold = QDoubleSpinBox()
         self._threshold.setLocale(QLocale(QLocale.English, QLocale.UnitedStates))
         self._threshold.setRange(0.0, 100.0)
         self._threshold.setDecimals(2)
         self._threshold.setSingleStep(0.1)
         self._threshold.setSuffix(" %")
-        self._threshold.setValue(self._current)
+        self._threshold.setSpecialValueText("–")  # shown at 0, i.e. not set yet
+        self._threshold.setValue(0.0)
         self._threshold.setEnabled(False)
         self._threshold.setFixedWidth(100)
-        bottom.addWidget(self._threshold)
-        bottom.addWidget(_muted(f"now {_pct(self._current)}"))
-        bottom.addStretch(1)
+        threshold_row.addWidget(self._threshold)
+        threshold_row.addStretch(1)
+        layout.addLayout(threshold_row)
+        layout.addSpacing(14)
+
+        # Cancel / Set at the bottom right
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addStretch(1)
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         self._set = QPushButton("Set")
@@ -177,9 +201,9 @@ class _ThresholdHelperDialog(QDialog):
         for button in (cancel, self._set):
             button.setAutoDefault(False)
             button.setDefault(False)
-        bottom.addWidget(cancel)
-        bottom.addWidget(self._set)
-        layout.addLayout(bottom)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self._set)
+        layout.addLayout(buttons)
 
     def keyPressEvent(self, event) -> None:
         """Enter applies once a frame is chosen; Escape cancels."""
@@ -194,11 +218,17 @@ class _ThresholdHelperDialog(QDialog):
         frame_path, _ = QFileDialog.getOpenFileName(
             self,
             "Choose the burst frame where this split should trigger",
-            self._ctrl._screenshot.burst_base_dir_str(),
+            recent_folders.start_dir(
+                recent_folders.FRAME, self._ctrl._screenshot.burst_base_dir_str()
+            ),
             "PNG images (*.png)",
         )
-        if not frame_path:
-            return
+        if frame_path:
+            recent_folders.remember(recent_folders.FRAME, frame_path)
+            self.use_frame(frame_path)
+
+    def use_frame(self, frame_path: str) -> None:
+        """Score the burst around ``frame_path`` and fill in the suggestion."""
         try:
             result = analyze(
                 self._split._path, burst_frames_in(Path(frame_path).parent), frame_path
@@ -216,24 +246,17 @@ class _ThresholdHelperDialog(QDialog):
         self._slot.setProperty("chosen", True)
         self._slot.style().unpolish(self._slot)
         self._slot.style().polish(self._slot)
-        self._slot_caption.setText(f"Split frame · {_pct(result.target_percent)}")
+        self._earlier.setText(
+            " "
+            if result.best_before_index is None
+            else f"Best earlier frame: {_pct(result.best_before_percent)}"
+        )
 
         suggestion = result.suggested_percent
-        if result.best_before_index is None:
-            self._earlier.setText("No earlier frames in this burst to compare with.")
-        elif suggestion is None:
-            # An earlier frame matches as well: no safe value; start from the
-            # current threshold and let the user decide
-            suggestion = self._current
-            self._earlier.setText(
-                f"An earlier frame matches just as well ({_pct(result.best_before_percent)})."
-                " Pick a later frame, or set the threshold yourself."
-            )
-        else:
-            self._earlier.setText(
-                f"Best earlier frame: {_pct(result.best_before_percent)}."
-                " The suggestion sits between the two, closer to the split frame."
-            )
+        if suggestion is None:
+            # An earlier frame matches as well: no safe value, so start just
+            # under your split frame and let you decide
+            suggestion = math.floor(result.target_percent * 100) / 100
         self._threshold.setValue(suggestion)
         self._threshold.setEnabled(True)
         self._set.setEnabled(True)
@@ -242,11 +265,13 @@ class _ThresholdHelperDialog(QDialog):
 
     def _apply(self) -> None:
         value = round(self._threshold.value(), 2)
+        before = ThresholdState(self._split)
         try:
             apply_threshold(self._split, value)
         except OSError as exc:
             message_warning(self, _TITLE, "Couldn't change the threshold.", str(exc))
             return
+        record_threshold_change(self._ctrl, self._split, before)
         self._ctrl._splitter.result_text = (
             f'"{self._split.stripped_name}" threshold set to {format_percent(value)}%'
         )

@@ -109,6 +109,50 @@ class MissedSplit:
         )
 
 
+class ThresholdState:
+    """A split image's file and threshold at one moment (for undo/redo)."""
+
+    def __init__(self, split) -> None:
+        self.path = Path(split._path)
+        self.threshold = split.threshold
+        self.is_default = split.threshold_is_default
+
+
+def set_split_file(split, path, threshold: float, is_default: bool) -> Path:
+    """Rename ``split``'s file to ``path`` and use ``threshold`` (0-1) now.
+
+    Raises:
+        FileExistsError: Another file already has that name.
+        OSError: The rename failed.
+    """
+    old_path = Path(split._path)
+    new_path = Path(path)
+    if new_path != old_path:
+        if new_path.exists():
+            raise FileExistsError(f"A file named {new_path.name} already exists.")
+        old_path.rename(new_path)
+    use_file(split, new_path, threshold, is_default)
+    return new_path
+
+
+def use_file(split, path, threshold: float, is_default: bool) -> None:
+    """Point ``split`` at an (already renamed) file and threshold, no renaming."""
+    path = Path(path)
+    split._path = str(path)
+    split.name = path.stem
+    split.threshold = threshold
+    split.threshold_is_default = is_default
+    try:
+        split.last_modified = os.path.getmtime(path)
+    except OSError:
+        pass
+
+
+def restore_threshold(split, state: ThresholdState) -> Path:
+    """Put ``split`` back to an earlier ThresholdState (file name and value)."""
+    return set_split_file(split, state.path, state.threshold, state.is_default)
+
+
 def apply_threshold(split, percent: float) -> Path:
     """Write ``percent`` into the split image's file name and use it now.
 
@@ -126,19 +170,7 @@ def apply_threshold(split, percent: float) -> Path:
     """
     old_path = Path(split._path)
     new_path = old_path.with_name(name_with_threshold(old_path.name, percent))
-    if new_path != old_path:
-        if new_path.exists():
-            raise FileExistsError(f"A file named {new_path.name} already exists.")
-        old_path.rename(new_path)
-    split._path = str(new_path)
-    split.name = new_path.stem
-    split.threshold = percent / 100
-    split.threshold_is_default = False
-    try:
-        split.last_modified = os.path.getmtime(new_path)
-    except OSError:
-        pass
-    return new_path
+    return set_split_file(split, new_path, percent / 100, False)
 
 
 def load_split_template(path) -> Tuple[numpy.ndarray, Optional[numpy.ndarray], float]:
