@@ -256,6 +256,29 @@ style_sheet_dark = Template(
     QLabel#image_label {
         background: #555555;
     }
+    QLabel#thresholdThumb {
+        background: #555555;
+        border: 1px solid $text_and_borders;
+    }
+    QPushButton#thresholdFrameSlot {
+        background: #555555;
+        border: 1px dashed $disabled_button_text_color;
+        border-radius: 0px;
+        color: $text_and_borders;
+        padding: 0px;
+    }
+    QPushButton#thresholdFrameSlot:hover {
+        background: $hover_widget_fill_color;
+    }
+    QPushButton#thresholdFrameSlot:pressed {
+        padding: 0px;
+    }
+    QPushButton#thresholdFrameSlot[chosen="true"] {
+        border: 1px solid $text_and_borders;
+    }
+    QLabel#thresholdMuted {
+        color: $disabled_button_text_color;
+    }
     QLabel#video_viewport_border,
     QLabel#split_viewport_border {
         background-color: transparent;
@@ -524,6 +547,29 @@ style_sheet_light = Template(
     }
     QLabel#image_label {
         background: #bbbbbb;
+    }
+    QLabel#thresholdThumb {
+        background: #bbbbbb;
+        border: 1px solid $text_and_borders;
+    }
+    QPushButton#thresholdFrameSlot {
+        background: #bbbbbb;
+        border: 1px dashed $disabled_button_text_color;
+        border-radius: 0px;
+        color: $text_and_borders;
+        padding: 0px;
+    }
+    QPushButton#thresholdFrameSlot:hover {
+        background: $hover_widget_fill_color;
+    }
+    QPushButton#thresholdFrameSlot:pressed {
+        padding: 0px;
+    }
+    QPushButton#thresholdFrameSlot[chosen="true"] {
+        border: 1px solid $text_and_borders;
+    }
+    QLabel#thresholdMuted {
+        color: $disabled_button_text_color;
     }
     QLabel#video_viewport_border,
     QLabel#split_viewport_border {
