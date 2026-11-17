@@ -228,6 +228,10 @@ class Splitter:
         self.suspend_remaining = None
         self.suspend_display_highest = None
         self.suspend_display_threshold = None
+        # Highest match of the last split that happened, and (after the final
+        # split of a run) that value kept for the UI until comparing restarts
+        self.last_match_highest = None
+        self.final_split_display = None
         self.pause_split_action = False
         self.dummy_split_action = False
         self.normal_split_action = False
@@ -295,6 +299,7 @@ class Splitter:
         first).
         """
         self.safe_exit_compare_split_thread()
+        self.final_split_display = None  # reset / undo: comparing again
 
         self._compare_split_queue = Queue(10)  # Clear queue
         self._compare_split_thread_finished = False
@@ -1105,6 +1110,17 @@ class Splitter:
 
         if match_found:
             self._match_seq = last_seq
+            self.last_match_highest = self.highest_percent
+            # The run's last split: keep its value for the UI, whichever way
+            # the split is sent (hotkey, LiveSplit, or without a hotkey)
+            self.final_split_display = (
+                self.highest_percent if self._at_last_split() else None
+            )
+            if self.final_split_display is not None:
+                self._log.write(
+                    "final_split_value_kept",
+                    highest=self._log.pct(self.final_split_display),
+                )
             self._log_split_attempt(
                 "match",
                 frames_compared,
@@ -1169,6 +1185,17 @@ class Splitter:
         else:
             return []
         return [(seq, frame) for seq, frame in history if seq > after_seq]
+
+    def _at_last_split(self) -> bool:
+        """True on the last split image's last loop."""
+        splits = self.splits
+        index = splits.current_image_index
+        if index is None or not splits.list:
+            return False
+        return (
+            index == len(splits.list) - 1
+            and splits.current_loop == splits.list[index].loops
+        )
 
     def _wait_for_split_advance(self, key: Tuple[int, int]) -> None:
         """After a match, wait until the UI loads the next split image.

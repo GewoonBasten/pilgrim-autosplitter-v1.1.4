@@ -1292,6 +1292,7 @@ class UIController:
         self._splitter.safe_exit_compare_split_thread()
         self._splitter.safe_exit_compare_reset_thread()
         self._splitter.splits.reset_split_images()
+        self._splitter.final_split_display = None
 
         if (
             len(self._splitter.splits.list) > 0
@@ -2480,9 +2481,14 @@ class UIController:
         thresh_label = self._main_window.threshold_percent
 
         # Splitter isn't comparing images, but UI is showing current%, highest%
+        final_high = self._splitter.final_split_display
         if match_percent is None or high_percent is None:
             if freeze_similarity:
                 high_label.setText(format_str.format(frozen_high * 100))
+                match_label.setText(null_str)
+            elif final_high is not None and not self._show_reset_percents:
+                # After the last split: the value it split at stays
+                high_label.setText(format_str.format(final_high * 100))
                 match_label.setText(null_str)
             elif match_label.text() != null_str or high_label.text() != null_str:
                 match_label.setText(null_str)
