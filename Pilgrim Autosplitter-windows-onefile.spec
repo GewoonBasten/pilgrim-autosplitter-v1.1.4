@@ -17,13 +17,17 @@ _PYNPUT_WIN_HIDDENIMPORTS = [
     'pynput._util.win32',
 ]
 
+# Source menu names on Windows (splitter/source_names.py) import these inside
+# a function; listed so the build always includes them.
+_SOURCE_NAMES_HIDDENIMPORTS = ['comtypes', 'comtypes.persist']
+
 
 a = Analysis(
     ['src/pilgrim_autosplitter.py'],
     pathex=['src'],
     binaries=[],
     datas=[('resources', 'resources')],
-    hiddenimports=_PYNPUT_WIN_HIDDENIMPORTS,
+    hiddenimports=_PYNPUT_WIN_HIDDENIMPORTS + _SOURCE_NAMES_HIDDENIMPORTS,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

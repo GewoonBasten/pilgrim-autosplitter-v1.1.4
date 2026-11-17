@@ -1,0 +1,35 @@
+# Builds "Pilgrim Autosplitter.exe" on a Windows machine at GitHub.
+# Never runs by itself: only when you push a version tag (git push origin v1.1.4)
+# or press "Run workflow" under Actions (that button appears once this file is
+# on the repo's default branch). The .exe is attached to the run as a download.
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Build the .exe
+        run: python -m PyInstaller --noconfirm "Pilgrim Autosplitter-windows-onefile.spec"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pilgrim-Autosplitter-${{ github.ref_name }}-windows
+          path: dist/Pilgrim Autosplitter.exe
+          if-no-files-found: error
