@@ -133,6 +133,7 @@ from ui.strip_typography import (
 )
 from ui.layout_apply import apply_aspect_layout
 from ui.profile_store import ProfileStore
+from ui.source_menu import SourceMenu
 from ui.undo_history import UndoHistory
 from ui.video_crop import VideoCropController
 from ui.labels import MISSED_SPLIT_HOTKEY_LABEL, SNAP_PEAK_HOTKEY_LABEL
@@ -349,11 +350,8 @@ class UIController:
         # Full | Minimal view switch
         self._main_window.min_view_button.mode_chosen.connect(self._set_min_view)
 
-        # Next source button
-        self._main_window.next_source_button.clicked.connect(
-            self._splitter.set_next_capture_index
-        )
-        self._main_window.next_source_button.clicked.connect(self._splitter.restart)
+        # Source menu (in the old Next source button's place)
+        self._source_menu = SourceMenu(self)
 
         # Screenshot button
         self._main_window.screenshot_button.clicked.connect(self._screenshot.take_screenshot)

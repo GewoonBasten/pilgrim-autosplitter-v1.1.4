@@ -60,6 +60,7 @@ from PyQt5.QtWidgets import (
 
 import settings
 from settings import VERSION_NUMBER
+from ui.source_button import SourceButton
 from ui.view_mode_switch import ViewModeSwitch
 from ui.window_chrome import disable_context_help
 
@@ -617,8 +618,8 @@ class UIMainWindow(QMainWindow):
         self.min_view_min_txt = "Minimal view"
         self.min_view_full_txt = "Full view"
 
-        # Next source button
-        self.next_source_button = QPushButton("Next source", self._container)
+        # Select source button (opens the source menu; the old Next source spot)
+        self.next_source_button = SourceButton(self._container)
         self.next_source_button.setFocusPolicy(Qt.NoFocus)
 
         # Screenshot button

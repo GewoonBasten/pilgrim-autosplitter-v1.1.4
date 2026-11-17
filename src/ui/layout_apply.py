@@ -26,6 +26,20 @@ from typing import TYPE_CHECKING
 
 from PyQt5.QtCore import QRect
 
+TITLE_GAP = 6  # free space between "Video feed" and the buttons beside it
+
+
+def fit_left_of(x: int, width: int, limit_right: int, min_x: int):
+    """Keep a box [x, x + width) left of ``limit_right``.
+
+    Moves it left first; only if that would pass ``min_x`` does it get
+    narrower. Boxes already clear of the limit are left as they are.
+    """
+    if x + width <= limit_right:
+        return x, width
+    new_x = max(min_x, limit_right - width)
+    return new_x, max(1, min(width, limit_right - new_x))
+
 from ui.layout_presets import (
     AspectLayoutPreset,
     BOTTOM_BLOCK_LIFT_PX,
@@ -90,14 +104,23 @@ def apply_aspect_layout(ctrl: "UIController", preset: AspectLayoutPreset) -> Non
             QRect(chrome.video_title.x + left, row_y, chrome.video_title.width, row_h)
         )
 
-    mw.next_source_button.setGeometry(
-        QRect(
-            video_viewport.x() + video_viewport.width() + outline_outset - ns.width,
-            row_y,
-            ns.width,
-            row_h,
-        )
+    # Wide enough for "Select source" and its arrow; grows to the left only
+    ns_width = ns.width
+    needed = getattr(mw.next_source_button, "needed_width", None)
+    if callable(needed):
+        ns_width = max(ns_width, needed())
+    ns_x = video_viewport.x() + video_viewport.width() + outline_outset - ns_width
+    mw.next_source_button.setGeometry(QRect(ns_x, row_y, ns_width, row_h))
+    # In small layouts, move "Video feed" left so it doesn't touch the button
+    title = mw.video_title.geometry()
+    title_x, title_w = fit_left_of(
+        title.x(),
+        title.width(),
+        limit_right=ns_x - TITLE_GAP,
+        min_x=mw.min_view_button.geometry().right() + 1 + TITLE_GAP,
     )
+    if (title_x, title_w) != (title.x(), title.width()):
+        mw.video_title.setGeometry(QRect(title_x, title.y(), title_w, title.height()))
 
     ctrl._apply_video_column_layout(preset, video_viewport, row1, row2, left)
 

@@ -6,3 +6,4 @@ PyQt5-sip>=12.13.0
 pytest>=8.3.2
 requests>=2.32.3
 websockets>=14.0
+comtypes>=1.2; platform_system == "Windows"
