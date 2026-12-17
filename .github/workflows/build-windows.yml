@@ -1,7 +1,8 @@
 # Builds "Pilgrim Autosplitter.exe" on a Windows machine at GitHub.
 # Never runs by itself: only when you push a version tag (git push origin v1.1.4)
 # or press "Run workflow" under Actions (that button appears once this file is
-# on the repo's default branch). The .exe is attached to the run as a download.
+# on the repo's default branch). The .exe is attached to the run as a download,
+# and for a tag also to that tag's Release page.
 name: Build Windows
 
 on:
@@ -9,6 +10,9 @@ on:
   push:
     tags:
       - "v*"
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -33,3 +37,9 @@ jobs:
           name: Pilgrim-Autosplitter-${{ github.ref_name }}-windows
           path: dist/Pilgrim Autosplitter.exe
           if-no-files-found: error
+
+      - name: Add to the Release page
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Pilgrim Autosplitter.exe

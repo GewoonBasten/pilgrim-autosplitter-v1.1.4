@@ -1,0 +1,50 @@
+# Builds "Pilgrim Autosplitter.app" on a Mac at GitHub (Apple Silicon, M1 and newer).
+# Never runs by itself: only when you push a version tag (git push origin v1.1.4)
+# or press "Run workflow" under Actions (that button appears once this file is
+# on the repo's default branch). The zipped app is attached to the run as a
+# download, and for a tag also to that tag's Release page.
+name: Build Mac
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requirements
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Build the .app
+        run: python -m PyInstaller --noconfirm "Pilgrim Autosplitter.spec"
+
+      # ditto keeps the app's links and signature intact inside the zip.
+      - name: Zip the .app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "dist/Pilgrim Autosplitter.app" "Pilgrim-Autosplitter-${GITHUB_REF_NAME}-mac.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pilgrim-Autosplitter-${{ github.ref_name }}-mac
+          path: Pilgrim-Autosplitter-${{ github.ref_name }}-mac.zip
+          if-no-files-found: error
+
+      - name: Add to the Release page
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Pilgrim-Autosplitter-${{ github.ref_name }}-mac.zip
